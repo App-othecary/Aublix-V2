@@ -7,7 +7,7 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
 const TOKEN_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
@@ -307,6 +307,21 @@ async function fetchArchiveTracks(identifier: string) {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  // Runtime public configuration (supports Secrets added after build)
+  app.get('/api/config', (_req, res) => {
+    const supabaseUrl = (
+      process.env.VITE_SUPABASE_URL ||
+      process.env.SUPABASE_URL ||
+      ''
+    ).trim();
+    const supabaseAnonKey = (
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      ''
+    ).trim();
+    res.json({ supabaseUrl, supabaseAnonKey });
+  });
 
   // Live Public Domain Search via Internet Archive (LibriVox collection)
   app.get('/api/catalog/search', async (req, res) => {

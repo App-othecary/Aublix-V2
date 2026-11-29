@@ -1,42 +1,75 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const rawUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
-const rawAnonKey =
+const buildTimeUrl =
+  (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
+const buildTimeAnonKey =
   (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
 
-function isValidHttpUrl(value: string): boolean {
-  if (!value || value === 'undefined' || value === 'null') return false;
-  if (value.includes('your-project-ref')) return false;
+export function isValidSupabaseConfig(url: string, anonKey: string): boolean {
+  if (
+    !url ||
+    url === 'undefined' ||
+    url === 'null' ||
+    url.includes('your-project-ref')
+  ) {
+    return false;
+  }
+  if (!anonKey || anonKey === 'undefined' || anonKey === 'null') {
+    return false;
+  }
   try {
-    const parsed = new URL(value);
+    const parsed = new URL(url);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
     return false;
   }
 }
 
-function createSafeSupabaseClient(): {
-  client: SupabaseClient | null;
-  configured: boolean;
-} {
-  if (!isValidHttpUrl(rawUrl) || !rawAnonKey || rawAnonKey === 'undefined' || rawAnonKey === 'null') {
-    return { client: null, configured: false };
+export function buildSupabaseClient(url: string, anonKey: string): SupabaseClient | null {
+  if (!isValidSupabaseConfig(url, anonKey)) {
+    return null;
   }
   try {
-    const client = createClient(rawUrl, rawAnonKey, {
+    return createClient(url, anonKey, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
       },
     });
-    return { client, configured: true };
   } catch {
-    return { client: null, configured: false };
+    return null;
   }
 }
 
-const { client, configured } = createSafeSupabaseClient();
+let activeClient: SupabaseClient | null = buildSupabaseClient(
+  buildTimeUrl,
+  buildTimeAnonKey
+);
 
-export const isSupabaseConfigured = configured;
-export const supabase: SupabaseClient | null = client;
+export const isSupabaseConfigured = Boolean(activeClient);
+export const supabase: SupabaseClient | null = activeClient;
+
+export async function resolveSupabaseClient(): Promise<SupabaseClient | null> {
+  if (activeClient) return activeClient;
+  try {
+    const res = await fetch('/api/config');
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      return null;
+    }
+    const json = (await res.json()) as {
+      supabaseUrl?: string;
+      supabaseAnonKey?: string;
+    };
+    const url = (json.supabaseUrl || '').trim();
+    const anonKey = (json.supabaseAnonKey || '').trim();
+    const runtimeClient = buildSupabaseClient(url, anonKey);
+    if (runtimeClient) {
+      activeClient = runtimeClient;
+    }
+    return runtimeClient;
+  } catch {
+    return null;
+  }
+}

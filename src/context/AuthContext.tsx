@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import React, {
   createContext,
   useCallback,
@@ -6,7 +7,21 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  browserDeleteBook,
+  browserListPublicProfiles,
+  browserLoadUserData,
+  browserSaveBook,
+  browserSaveProfile,
+  browserSignIn,
+  browserSignUp,
+  browserUnlockMature,
+  browserUpsertProgress,
+} from '../lib/browserAccountStore';
+import {
+  resolveSupabaseClient,
+  supabase as initialSupabaseClient,
+} from '../lib/supabase';
 import {
   Audiobook,
   ListeningProgress,
@@ -73,10 +88,27 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+async function parseJsonSafe<T>(res: Response): Promise<{ okJson: boolean; data: T | null }> {
+  const contentType = res.headers.get('content-type') || '';
+  const text = await res.text();
+  if (!contentType.includes('application/json')) {
+    return { okJson: false, data: null };
+  }
+  try {
+    return { okJson: true, data: JSON.parse(text) as T };
+  } catch {
+    return { okJson: false, data: null };
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [supabaseClient, setSupabaseClient] = useState<SupabaseClient | null>(
+    initialSupabaseClient
+  );
   const [user, setUser] = useState<UserProfile | null>(null);
   const [localToken, setLocalToken] = useState<string | null>(null);
-  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(isSupabaseConfigured);
+  const [usingBrowserFallback, setUsingBrowserFallback] = useState(false);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [needsProfileOnboarding, setNeedsProfileOnboarding] = useState(false);
 
   const [publicProfiles, setPublicProfiles] = useState<PublicProfilePreview[]>([]);
@@ -94,17 +126,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [pendingMatureGate, setPendingMatureGate] = useState<PendingMatureGate | null>(null);
 
   const refreshPublicProfiles = useCallback(async () => {
+    if (usingBrowserFallback) {
+      const list = await browserListPublicProfiles();
+      setPublicProfiles(list);
+      return;
+    }
     try {
       const res = await fetch('/api/profiles/public');
-      if (!res.ok) return;
-      const json = (await res.json()) as { profiles?: PublicProfilePreview[] };
-      if (Array.isArray(json.profiles)) {
-        setPublicProfiles(json.profiles);
+      const parsed = await parseJsonSafe<{ profiles?: PublicProfilePreview[] }>(res);
+      if (res.ok && parsed.okJson && Array.isArray(parsed.data?.profiles)) {
+        setPublicProfiles(parsed.data.profiles);
+        return;
       }
     } catch {
-      // Ignore transient preview errors
+      // Fallback to browser store below
     }
-  }, []);
+    const localList = await browserListPublicProfiles();
+    if (localList.length > 0) {
+      setPublicProfiles(localList);
+    }
+  }, [usingBrowserFallback]);
 
   useEffect(() => {
     refreshPublicProfiles();
@@ -117,172 +158,184 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         fetch('/api/progress', { headers: { Authorization: `Bearer ${token}` } }),
       ]);
 
-      if (libRes.ok) {
-        const libJson = (await libRes.json()) as {
-          savedBooks?: Array<{
-            bookId: string;
-            savedAt: string;
-            bookSnapshot: Audiobook;
-          }>;
-        };
-        if (Array.isArray(libJson.savedBooks)) {
-          setSavedBooks(
-            libJson.savedBooks
-              .filter((item) => item.bookSnapshot)
-              .map((item) => ({
-                bookId: item.bookId,
-                savedAt: item.savedAt,
-                bookSnapshot: item.bookSnapshot,
-              }))
-          );
-        }
+      const libParsed = await parseJsonSafe<{
+        savedBooks?: Array<{
+          bookId: string;
+          savedAt: string;
+          bookSnapshot: Audiobook;
+        }>;
+      }>(libRes);
+      if (libRes.ok && libParsed.okJson && Array.isArray(libParsed.data?.savedBooks)) {
+        setSavedBooks(
+          libParsed.data.savedBooks
+            .filter((item) => item.bookSnapshot)
+            .map((item) => ({
+              bookId: item.bookId,
+              savedAt: item.savedAt,
+              bookSnapshot: item.bookSnapshot,
+            }))
+        );
       }
 
-      if (progRes.ok) {
-        const progJson = (await progRes.json()) as { progress?: ListeningProgress[] };
-        if (Array.isArray(progJson.progress)) {
-          const nextMap: Record<string, ListeningProgress> = {};
-          for (const item of progJson.progress) {
-            nextMap[item.bookId] = item;
-          }
-          setProgressMap(nextMap);
+      const progParsed = await parseJsonSafe<{ progress?: ListeningProgress[] }>(progRes);
+      if (progRes.ok && progParsed.okJson && Array.isArray(progParsed.data?.progress)) {
+        const nextMap: Record<string, ListeningProgress> = {};
+        for (const item of progParsed.data.progress) {
+          nextMap[item.bookId] = item;
         }
+        setProgressMap(nextMap);
       }
     } catch {
       // Non-blocking sync failure
     }
   }, []);
 
-  const loadSupabaseUserData = useCallback(async (userId: string) => {
-    if (!supabase) return;
-    const [{ data: profileRow }, { data: savedRows }, { data: progressRows }] =
-      await Promise.all([
-        supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
-        supabase
-          .from('saved_books')
-          .select('book_id, saved_at, book_snapshot')
-          .eq('user_id', userId)
-          .order('saved_at', { ascending: false }),
-        supabase
-          .from('listening_progress')
-          .select('*')
-          .eq('user_id', userId)
-          .order('last_listened_at', { ascending: false }),
-      ]);
+  const loadSupabaseUserData = useCallback(
+    async (client: SupabaseClient, userId: string) => {
+      const [{ data: profileRow }, { data: savedRows }, { data: progressRows }] =
+        await Promise.all([
+          client.from('profiles').select('*').eq('id', userId).maybeSingle(),
+          client
+            .from('saved_books')
+            .select('book_id, saved_at, book_snapshot')
+            .eq('user_id', userId)
+            .order('saved_at', { ascending: false }),
+          client
+            .from('listening_progress')
+            .select('*')
+            .eq('user_id', userId)
+            .order('last_listened_at', { ascending: false }),
+        ]);
 
-    if (profileRow) {
-      const completed = Boolean(
-        profileRow.profile_completed || profileRow.bio || profileRow.avatar_url
-      );
-      setUser((prev) => ({
-        id: userId,
-        email: profileRow.email || prev?.email || '',
-        emailVisible: Boolean(profileRow.email_visible),
-        displayName:
-          profileRow.display_name ||
-          prev?.displayName ||
-          (profileRow.email ? profileRow.email.split('@')[0] : 'Reader'),
-        bio: profileRow.bio || '',
-        avatarUrl: profileRow.avatar_url || '',
-        hasMaturePassword: Boolean(profileRow.has_mature_password),
-        profileCompleted: completed,
-        authProvider: 'supabase',
-      }));
-      if (!completed) {
-        setNeedsProfileOnboarding(true);
+      if (profileRow) {
+        const completed = Boolean(
+          profileRow.profile_completed || profileRow.bio || profileRow.avatar_url
+        );
+        setUser((prev) => ({
+          id: userId,
+          email: profileRow.email || prev?.email || '',
+          emailVisible: Boolean(profileRow.email_visible),
+          displayName:
+            profileRow.display_name ||
+            prev?.displayName ||
+            (profileRow.email ? profileRow.email.split('@')[0] : 'Reader'),
+          bio: profileRow.bio || '',
+          avatarUrl: profileRow.avatar_url || '',
+          hasMaturePassword: Boolean(profileRow.has_mature_password),
+          profileCompleted: completed,
+          authProvider: 'supabase',
+        }));
+        if (!completed) {
+          setNeedsProfileOnboarding(true);
+        }
       }
-    }
 
-    if (Array.isArray(savedRows)) {
-      setSavedBooks(
-        savedRows
-          .filter((r) => r.book_snapshot)
-          .map((r) => ({
+      if (Array.isArray(savedRows)) {
+        setSavedBooks(
+          savedRows
+            .filter((r) => r.book_snapshot)
+            .map((r) => ({
+              bookId: r.book_id,
+              savedAt: r.saved_at,
+              bookSnapshot: r.book_snapshot as Audiobook,
+            }))
+        );
+      }
+
+      if (Array.isArray(progressRows)) {
+        const nextMap: Record<string, ListeningProgress> = {};
+        for (const r of progressRows) {
+          nextMap[r.book_id] = {
             bookId: r.book_id,
-            savedAt: r.saved_at,
-            bookSnapshot: r.book_snapshot as Audiobook,
-          }))
-      );
-    }
-
-    if (Array.isArray(progressRows)) {
-      const nextMap: Record<string, ListeningProgress> = {};
-      for (const r of progressRows) {
-        nextMap[r.book_id] = {
-          bookId: r.book_id,
-          chapterIndex: Number(r.chapter_index) || 0,
-          chapterTitle: r.chapter_title || '',
-          positionSeconds: Number(r.position_seconds) || 0,
-          chapterDurationSeconds: Number(r.chapter_duration_seconds) || 0,
-          totalElapsedSeconds: Number(r.total_elapsed_seconds) || 0,
-          totalBookDurationSeconds: Number(r.total_book_duration_seconds) || 0,
-          playbackSpeed: Number(r.playback_speed) || 1,
-          completed: Boolean(r.completed),
-          lastListenedAt: r.last_listened_at,
-          bookSnapshot: r.book_snapshot as Audiobook | undefined,
-        };
+            chapterIndex: Number(r.chapter_index) || 0,
+            chapterTitle: r.chapter_title || '',
+            positionSeconds: Number(r.position_seconds) || 0,
+            chapterDurationSeconds: Number(r.chapter_duration_seconds) || 0,
+            totalElapsedSeconds: Number(r.total_elapsed_seconds) || 0,
+            totalBookDurationSeconds: Number(r.total_book_duration_seconds) || 0,
+            playbackSpeed: Number(r.playback_speed) || 1,
+            completed: Boolean(r.completed),
+            lastListenedAt: r.last_listened_at,
+            bookSnapshot: r.book_snapshot as Audiobook | undefined,
+          };
+        }
+        setProgressMap(nextMap);
       }
-      setProgressMap(nextMap);
-    }
-  }, []);
+    },
+    []
+  );
 
-  // Initialize Supabase session listener if configured
+  // Resolve runtime Supabase config & attach auth state listener
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+
+    async function init() {
+      const client = await resolveSupabaseClient();
+      if (!active) return;
+
+      if (!client) {
+        setSupabaseClient(null);
+        setIsAuthLoading(false);
+        return;
+      }
+
+      setSupabaseClient(client);
+      const {
+        data: { session },
+      } = await client.auth.getSession();
+      if (!active) return;
+
+      if (session?.user) {
+        const email = session.user.email || '';
+        setUser({
+          id: session.user.id,
+          email,
+          emailVisible: false,
+          displayName:
+            (session.user.user_metadata?.display_name as string) ||
+            (email ? email.split('@')[0] : 'Reader'),
+          bio: '',
+          avatarUrl: '',
+          hasMaturePassword: false,
+          profileCompleted: false,
+          authProvider: 'supabase',
+        });
+        await loadSupabaseUserData(client, session.user.id);
+      }
       setIsAuthLoading(false);
-      return;
+
+      const { data: sub } = client.auth.onAuthStateChange((_event, nextSession) => {
+        if (nextSession?.user) {
+          const email = nextSession.user.email || '';
+          setUser({
+            id: nextSession.user.id,
+            email,
+            emailVisible: false,
+            displayName:
+              (nextSession.user.user_metadata?.display_name as string) ||
+              (email ? email.split('@')[0] : 'Reader'),
+            bio: '',
+            avatarUrl: '',
+            hasMaturePassword: false,
+            profileCompleted: false,
+            authProvider: 'supabase',
+          });
+          loadSupabaseUserData(client, nextSession.user.id);
+        } else {
+          setUser(null);
+          setSavedBooks([]);
+          setProgressMap({});
+        }
+      });
+      unsubscribe = () => sub.subscription.unsubscribe();
     }
 
-    let active = true;
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!active) return;
-      if (session?.user) {
-        const email = session.user.email || '';
-        setUser({
-          id: session.user.id,
-          email,
-          emailVisible: false,
-          displayName:
-            (session.user.user_metadata?.display_name as string) ||
-            (email ? email.split('@')[0] : 'Reader'),
-          bio: '',
-          avatarUrl: '',
-          hasMaturePassword: false,
-          profileCompleted: false,
-          authProvider: 'supabase',
-        });
-        loadSupabaseUserData(session.user.id);
-      }
-      setIsAuthLoading(false);
-    });
-
-    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        const email = session.user.email || '';
-        setUser({
-          id: session.user.id,
-          email,
-          emailVisible: false,
-          displayName:
-            (session.user.user_metadata?.display_name as string) ||
-            (email ? email.split('@')[0] : 'Reader'),
-          bio: '',
-          avatarUrl: '',
-          hasMaturePassword: false,
-          profileCompleted: false,
-          authProvider: 'supabase',
-        });
-        loadSupabaseUserData(session.user.id);
-      } else {
-        setUser(null);
-        setSavedBooks([]);
-        setProgressMap({});
-      }
-    });
+    init();
 
     return () => {
       active = false;
-      subscription.subscription.unsubscribe();
+      unsubscribe?.();
     };
   }, [loadSupabaseUserData]);
 
@@ -328,8 +381,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { error: 'Please enter both your email and password.' };
       }
 
-      if (isSupabaseConfigured && supabase) {
-        const { data, error } = await supabase.auth.signInWithPassword({
+      const client = supabaseClient || (await resolveSupabaseClient());
+      if (client) {
+        setSupabaseClient(client);
+        const { data, error } = await client.auth.signInWithPassword({
           email: cleanEmail,
           password,
         });
@@ -337,7 +392,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return { error: error.message };
         }
         if (data.user) {
-          await loadSupabaseUserData(data.user.id);
+          await loadSupabaseUserData(client, data.user.id);
         }
         closeAuthModal();
         return {};
@@ -349,26 +404,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: cleanEmail, password }),
         });
-        const json = (await res.json()) as {
+        const parsed = await parseJsonSafe<{
           token?: string;
           profile?: UserProfile;
           error?: string;
-        };
-        if (!res.ok || !json.token || !json.profile) {
-          return { error: json.error || 'Invalid email or password.' };
-        }
+        }>(res);
 
-        setLocalToken(json.token);
-        setUser(json.profile);
-        setNeedsProfileOnboarding(!json.profile.profileCompleted);
-        closeAuthModal();
-        await loadLocalUserData(json.token);
-        return {};
+        if (parsed.okJson && parsed.data) {
+          if (!res.ok || !parsed.data.token || !parsed.data.profile) {
+            return { error: parsed.data.error || 'Invalid email or password.' };
+          }
+          setUsingBrowserFallback(false);
+          setLocalToken(parsed.data.token);
+          setUser(parsed.data.profile);
+          setNeedsProfileOnboarding(!parsed.data.profile.profileCompleted);
+          closeAuthModal();
+          await loadLocalUserData(parsed.data.token);
+          return {};
+        }
       } catch {
-        return { error: 'Unable to reach sign-in service. Please try again.' };
+        // Static preview fallback below
       }
+
+      const fallback = await browserSignIn(cleanEmail, password);
+      if (fallback.error || !fallback.profile) {
+        return { error: fallback.error || 'Invalid email or password.' };
+      }
+      setUsingBrowserFallback(true);
+      setUser(fallback.profile);
+      setNeedsProfileOnboarding(!fallback.profile.profileCompleted);
+      const data = await browserLoadUserData(fallback.profile.id);
+      setSavedBooks(data.savedBooks);
+      setProgressMap(data.progressMap);
+      closeAuthModal();
+      return {};
     },
-    [closeAuthModal, loadLocalUserData, loadSupabaseUserData]
+    [supabaseClient, closeAuthModal, loadLocalUserData, loadSupabaseUserData]
   );
 
   const signUp = useCallback(
@@ -386,13 +457,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { error: 'Password must be at least 6 characters.' };
       }
 
-      if (isSupabaseConfigured && supabase) {
-        const { data, error } = await supabase.auth.signUp({
+      const client = supabaseClient || (await resolveSupabaseClient());
+      if (client) {
+        setSupabaseClient(client);
+        const resolvedName = cleanName || cleanEmail.split('@')[0] || 'Reader';
+        const { data, error } = await client.auth.signUp({
           email: cleanEmail,
           password,
           options: {
             data: {
-              display_name: cleanName || cleanEmail.split('@')[0],
+              display_name: resolvedName,
             },
           },
         });
@@ -404,6 +478,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             notice:
               'Account created! Please check your email to confirm your address, then sign in.',
           };
+        }
+
+        // Ensure profile row exists in Supabase even if trigger isn't installed yet
+        if (data.user) {
+          await client.from('profiles').upsert({
+            id: data.user.id,
+            email: cleanEmail,
+            display_name: resolvedName,
+          });
         }
         setNeedsProfileOnboarding(true);
         closeAuthModal();
@@ -420,27 +503,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             displayName: cleanName,
           }),
         });
-        const json = (await res.json()) as {
+        const parsed = await parseJsonSafe<{
           token?: string;
           profile?: UserProfile;
           error?: string;
-        };
-        if (!res.ok || !json.token || !json.profile) {
-          return { error: json.error || 'Unable to create account.' };
-        }
+        }>(res);
 
-        setLocalToken(json.token);
-        setUser(json.profile);
-        setSavedBooks([]);
-        setProgressMap({});
-        setNeedsProfileOnboarding(true);
-        closeAuthModal();
-        return {};
+        if (parsed.okJson && parsed.data) {
+          if (!res.ok || !parsed.data.token || !parsed.data.profile) {
+            return { error: parsed.data.error || 'Unable to create account.' };
+          }
+          setUsingBrowserFallback(false);
+          setLocalToken(parsed.data.token);
+          setUser(parsed.data.profile);
+          setSavedBooks([]);
+          setProgressMap({});
+          setNeedsProfileOnboarding(true);
+          closeAuthModal();
+          return {};
+        }
       } catch {
-        return { error: 'Unable to reach account service. Please try again.' };
+        // Static preview fallback below
       }
+
+      const fallback = await browserSignUp(cleanEmail, password, cleanName);
+      if (fallback.error || !fallback.profile) {
+        return { error: fallback.error || 'Unable to create account.' };
+      }
+      setUsingBrowserFallback(true);
+      setUser(fallback.profile);
+      setSavedBooks([]);
+      setProgressMap({});
+      setNeedsProfileOnboarding(true);
+      closeAuthModal();
+      return {};
     },
-    [closeAuthModal]
+    [supabaseClient, closeAuthModal]
   );
 
   const saveProfile = useCallback(
@@ -449,8 +547,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { error: 'Please sign in or create an account before editing your profile.' };
       }
 
-      if (isSupabaseConfigured && supabase && user.authProvider === 'supabase') {
-        const { error } = await supabase.from('profiles').upsert({
+      if (supabaseClient && user.authProvider === 'supabase') {
+        const fullPayload = {
           id: user.id,
           email: input.email || user.email,
           email_visible: input.emailVisible,
@@ -461,8 +559,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             ? false
             : Boolean(input.maturePassword || user.hasMaturePassword),
           profile_completed: true,
-        });
+        };
+        let { error } = await supabaseClient.from('profiles').upsert(fullPayload);
+        // If user ran an earlier SQL migration before bio/email_visible columns were added, fallback safely
+        if (error && /column .* does not exist|schema cache/i.test(error.message)) {
+          const baseRes = await supabaseClient.from('profiles').upsert({
+            id: user.id,
+            email: input.email || user.email,
+            display_name: input.displayName,
+            avatar_url: input.avatarUrl,
+          });
+          error = baseRes.error;
+        }
         if (error) return { error: error.message };
+
         setUser((prev) =>
           prev
             ? {
@@ -484,8 +594,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return {};
       }
 
-      if (!localToken) {
-        return { error: 'Your session expired. Please sign in again.' };
+      if (usingBrowserFallback || !localToken) {
+        const res = await browserSaveProfile(user.id, input);
+        if (res.error || !res.profile) {
+          return { error: res.error || 'Unable to save profile.' };
+        }
+        setUser(res.profile);
+        setNeedsProfileOnboarding(false);
+        await refreshPublicProfiles();
+        closeProfileModal();
+        return {};
       }
 
       const res = await fetch('/api/profile', {
@@ -496,21 +614,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
         body: JSON.stringify(input),
       });
-      const json = (await res.json()) as {
+      const parsed = await parseJsonSafe<{
         profile?: UserProfile;
         error?: string;
-      };
-      if (!res.ok || !json.profile) {
-        return { error: json.error || 'Unable to save profile.' };
+      }>(res);
+      if (!res.ok || !parsed.okJson || !parsed.data?.profile) {
+        return { error: parsed.data?.error || 'Unable to save profile.' };
       }
 
-      setUser(json.profile);
+      setUser(parsed.data.profile);
       setNeedsProfileOnboarding(false);
       await refreshPublicProfiles();
       closeProfileModal();
       return {};
     },
-    [localToken, user, closeProfileModal, refreshPublicProfiles]
+    [
+      supabaseClient,
+      localToken,
+      usingBrowserFallback,
+      user,
+      closeProfileModal,
+      refreshPublicProfiles,
+    ]
   );
 
   const requestMatureAccess = useCallback(
@@ -530,39 +655,66 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const unlockMatureContent = useCallback(
     async (password: string): Promise<{ error?: string }> => {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (localToken) {
-        headers.Authorization = `Bearer ${localToken}`;
+      if (usingBrowserFallback) {
+        const res = await browserUnlockMature(user?.id, password);
+        if (res.error || !res.unlocked) {
+          return { error: res.error || 'Incorrect password.' };
+        }
+        setMatureUnlocked(true);
+        if (res.hasMaturePassword) {
+          setUser((prev) => (prev ? { ...prev, hasMaturePassword: true } : prev));
+        }
+        const callback = pendingMatureGate?.onUnlocked;
+        setPendingMatureGate(null);
+        callback?.();
+        return {};
       }
 
-      const res = await fetch('/api/profile/mature-unlock', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ password }),
-      });
-      const json = (await res.json()) as {
-        unlocked?: boolean;
-        hasMaturePassword?: boolean;
-        error?: string;
-      };
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (localToken) {
+          headers.Authorization = `Bearer ${localToken}`;
+        }
 
-      if (!res.ok || !json.unlocked) {
-        return { error: json.error || 'Incorrect password.' };
+        const res = await fetch('/api/profile/mature-unlock', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ password }),
+        });
+        const parsed = await parseJsonSafe<{
+          unlocked?: boolean;
+          hasMaturePassword?: boolean;
+          error?: string;
+        }>(res);
+
+        if (parsed.okJson && parsed.data) {
+          if (!res.ok || !parsed.data.unlocked) {
+            return { error: parsed.data.error || 'Incorrect password.' };
+          }
+          setMatureUnlocked(true);
+          if (parsed.data.hasMaturePassword) {
+            setUser((prev) => (prev ? { ...prev, hasMaturePassword: true } : prev));
+          }
+          const callback = pendingMatureGate?.onUnlocked;
+          setPendingMatureGate(null);
+          callback?.();
+          return {};
+        }
+      } catch {
+        // Fallback below
       }
 
+      const fallbackRes = await browserUnlockMature(user?.id, password);
+      if (fallbackRes.error || !fallbackRes.unlocked) {
+        return { error: fallbackRes.error || 'Incorrect password.' };
+      }
       setMatureUnlocked(true);
-      if (json.hasMaturePassword) {
-        setUser((prev) => (prev ? { ...prev, hasMaturePassword: true } : prev));
-      }
-
       const callback = pendingMatureGate?.onUnlocked;
       setPendingMatureGate(null);
-      if (callback) {
-        callback();
-      }
+      callback?.();
       return {};
     },
-    [localToken, pendingMatureGate]
+    [localToken, usingBrowserFallback, user?.id, pendingMatureGate]
   );
 
   const lockMatureContent = useCallback(() => {
@@ -570,16 +722,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    if (isSupabaseConfigured && supabase) {
-      await supabase.auth.signOut();
+    if (supabaseClient) {
+      await supabaseClient.auth.signOut();
     }
     setLocalToken(null);
+    setUsingBrowserFallback(false);
     setUser(null);
     setSavedBooks([]);
     setProgressMap({});
     setMatureUnlocked(false);
     setNeedsProfileOnboarding(false);
-  }, []);
+  }, [supabaseClient]);
 
   const isBookSaved = useCallback(
     (bookId: string) => savedBooks.some((b) => b.bookId === bookId),
@@ -600,13 +753,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (alreadySaved) {
         setSavedBooks((prev) => prev.filter((b) => b.bookId !== book.id));
-        if (isSupabaseConfigured && supabase && user.authProvider === 'supabase') {
-          await supabase
+        if (supabaseClient && user.authProvider === 'supabase') {
+          await supabaseClient
             .from('saved_books')
             .delete()
             .eq('user_id', user.id)
             .eq('book_id', book.id);
-        } else if (localToken) {
+        } else if (usingBrowserFallback || !localToken) {
+          await browserDeleteBook(user.id, book.id);
+        } else {
           await fetch(`/api/library/${encodeURIComponent(book.id)}`, {
             method: 'DELETE',
             headers: { Authorization: `Bearer ${localToken}` },
@@ -620,8 +775,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
         setSavedBooks((prev) => [newItem, ...prev.filter((b) => b.bookId !== book.id)]);
 
-        if (isSupabaseConfigured && supabase && user.authProvider === 'supabase') {
-          await supabase.from('saved_books').upsert(
+        if (supabaseClient && user.authProvider === 'supabase') {
+          await supabaseClient.from('saved_books').upsert(
             {
               user_id: user.id,
               book_id: book.id,
@@ -635,7 +790,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             },
             { onConflict: 'user_id,book_id' }
           );
-        } else if (localToken) {
+        } else if (usingBrowserFallback || !localToken) {
+          await browserSaveBook(user.id, newItem);
+        } else {
           await fetch('/api/library', {
             method: 'POST',
             headers: {
@@ -647,7 +804,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [user, savedBooks, localToken, openAuthModal]
+    [user, savedBooks, supabaseClient, localToken, usingBrowserFallback, openAuthModal]
   );
 
   const upsertProgress = useCallback(
@@ -664,8 +821,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         [entry.bookId]: fullEntry,
       }));
 
-      if (isSupabaseConfigured && supabase && user.authProvider === 'supabase') {
-        await supabase.from('listening_progress').upsert(
+      if (supabaseClient && user.authProvider === 'supabase') {
+        await supabaseClient.from('listening_progress').upsert(
           {
             user_id: user.id,
             book_id: entry.bookId,
@@ -682,7 +839,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           },
           { onConflict: 'user_id,book_id' }
         );
-      } else if (localToken) {
+      } else if (usingBrowserFallback || !localToken) {
+        await browserUpsertProgress(user.id, fullEntry);
+      } else {
         await fetch('/api/progress', {
           method: 'PUT',
           headers: {
@@ -693,7 +852,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [user, localToken]
+    [user, supabaseClient, localToken, usingBrowserFallback]
   );
 
   const continueListening = useMemo(() => {
@@ -707,7 +866,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         isAuthLoading,
-        isSupabaseMode: isSupabaseConfigured,
+        isSupabaseMode: Boolean(supabaseClient),
         needsProfileOnboarding,
         dismissProfileOnboarding,
         publicProfiles,
