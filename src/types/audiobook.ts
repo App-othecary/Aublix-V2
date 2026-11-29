@@ -63,6 +63,7 @@ export interface UserProfile {
   bio: string;
   avatarUrl: string;
   hasMaturePassword: boolean;
+  profileCompleted: boolean;
   authProvider: 'supabase' | 'local';
 }
 

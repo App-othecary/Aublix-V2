@@ -37,7 +37,7 @@ export function ProfileModal() {
     setErrorMsg(null);
   }, [profileModalOpen, user]);
 
-  if (!profileModalOpen) return null;
+  if (!profileModalOpen || !user) return null;
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -100,11 +100,11 @@ export function ProfileModal() {
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className="font-display text-2xl font-semibold text-[#F4F1EA]">
-                {user ? 'Edit Profile' : 'Create Your Profile'}
+                {user.profileCompleted ? 'Edit Profile' : 'Complete Your Profile'}
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-[#9BA1AE]">
                 {profilePromptReason ||
-                  'Customize your reader profile, email visibility, and optional mature-book password.'}
+                  'Add your photo, write a bio, choose email visibility, and optionally set a mature-book password.'}
               </p>
             </div>
             <button
@@ -315,8 +315,8 @@ export function ProfileModal() {
                 className="h-11 w-full rounded-xl bg-[#13161D] px-3.5 text-sm text-[#F4F1EA] ring-1 ring-white/10 placeholder:text-[#5F6673] focus:ring-[#E5A93C] focus:outline-none"
               />
               <p className="text-[11px] leading-relaxed text-[#7A818F]">
-                No password is required for your profile or general books. Setting one
-                protects audiobooks of a more mature nature.
+                Optional secondary lock for audiobooks of a more mature nature—separate
+                from your account sign-in password.
               </p>
             </div>
 

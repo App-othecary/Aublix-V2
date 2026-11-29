@@ -21,6 +21,9 @@ interface StoredUser {
   avatarUrl: string;
   passwordHash: string;
   salt: string;
+  maturePasswordHash?: string;
+  matureSalt?: string;
+  profileCompleted?: boolean;
   createdAt: string;
 }
 
@@ -153,7 +156,8 @@ function toClientProfile(u: StoredUser) {
     displayName: u.displayName || 'Reader',
     bio: u.bio || '',
     avatarUrl: u.avatarUrl || '',
-    hasMaturePassword: Boolean(u.passwordHash),
+    hasMaturePassword: Boolean(u.maturePasswordHash),
+    profileCompleted: Boolean(u.profileCompleted || u.bio || u.avatarUrl),
     authProvider: 'local' as const,
   };
 }
@@ -409,9 +413,92 @@ async function startServer() {
   });
 
   // -------------------------------------------------------------------------
-  // PROFILE ENDPOINTS (No mandatory password; optional password for mature titles)
+  // AUTHENTICATION ENDPOINTS (Required before creating bio/profile details)
   // -------------------------------------------------------------------------
-  app.post('/api/profile', (req, res) => {
+  app.post('/api/auth/signup', (req, res) => {
+    const body = req.body || {};
+    const email =
+      typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const rawName =
+      typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 60) : '';
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    if (password.length < 6 || password.length > 128) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
+
+    const store = ensureStore();
+    if (store.users.some((u) => u.email.toLowerCase() === email)) {
+      res.status(409).json({
+        error: 'An account with this email already exists. Please sign in instead.',
+      });
+      return;
+    }
+
+    const { hash, salt } = hashPassword(password);
+    const displayName = rawName || email.split('@')[0] || 'Reader';
+    const newUser: StoredUser = {
+      id: crypto.randomUUID(),
+      email,
+      emailVisible: false,
+      displayName,
+      bio: '',
+      avatarUrl: '',
+      passwordHash: hash,
+      salt,
+      maturePasswordHash: '',
+      matureSalt: '',
+      profileCompleted: false,
+      createdAt: new Date().toISOString(),
+    };
+    store.users.push(newUser);
+    saveStore(store);
+
+    const token = signToken({ sub: newUser.id });
+    res.status(201).json({ token, profile: toClientProfile(newUser) });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const body = req.body || {};
+    const email =
+      typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!email || !password) {
+      res.status(400).json({ error: 'Please enter both your email and password.' });
+      return;
+    }
+
+    const store = ensureStore();
+    const user = store.users.find((u) => u.email.toLowerCase() === email);
+    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash, user.salt)) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const token = signToken({ sub: user.id });
+    res.json({ token, profile: toClientProfile(user) });
+  });
+
+  app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
+    const store = ensureStore();
+    const user = store.users.find((u) => u.id === req.authUserId);
+    if (!user) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    res.json({ profile: toClientProfile(user) });
+  });
+
+  // -------------------------------------------------------------------------
+  // PROFILE ENDPOINTS (Authenticated users only; optional mature-book lock)
+  // -------------------------------------------------------------------------
+  const handleUpdateProfile: express.RequestHandler = (req: AuthedRequest, res) => {
     const body = req.body || {};
     const displayName =
       typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 60) : '';
@@ -428,70 +515,58 @@ async function startServer() {
       res.status(400).json({ error: 'Please enter a display name for your profile.' });
       return;
     }
-    if (email && !email.includes('@')) {
-      res.status(400).json({ error: 'Please enter a valid email address or leave it blank.' });
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
       return;
     }
     if (maturePassword !== undefined && maturePassword.length > 0 && maturePassword.length < 4) {
-      res.status(400).json({ error: 'Optional mature-content password must be at least 4 characters.' });
+      res.status(400).json({
+        error: 'Optional mature-content password must be at least 4 characters.',
+      });
       return;
     }
 
     const store = ensureStore();
-    const existingUserId = extractBearerUserId(req);
-    let user = existingUserId
-      ? store.users.find((u) => u.id === existingUserId)
-      : undefined;
-
-    if (user) {
-      user.displayName = displayName;
-      user.bio = bio;
-      user.email = email;
-      user.emailVisible = emailVisible;
-      if (body.avatarUrl !== undefined) {
-        user.avatarUrl = avatarUrl;
-      }
-      if (clearMaturePassword) {
-        user.passwordHash = '';
-        user.salt = '';
-      } else if (maturePassword && maturePassword.length >= 4) {
-        const { hash, salt } = hashPassword(maturePassword);
-        user.passwordHash = hash;
-        user.salt = salt;
-      }
-      saveStore(store);
-
-      const token = signToken({ sub: user.id });
-      res.json({ token, profile: toClientProfile(user) });
+    const user = store.users.find((u) => u.id === req.authUserId);
+    if (!user) {
+      res.status(404).json({ error: 'Account not found. Please sign in again.' });
       return;
     }
 
-    // Create a brand-new profile immediately without requiring a password
-    let passwordHash = '';
-    let salt = '';
-    if (maturePassword && maturePassword.length >= 4) {
-      const hashed = hashPassword(maturePassword);
-      passwordHash = hashed.hash;
-      salt = hashed.salt;
+    if (
+      email &&
+      email !== user.email.toLowerCase() &&
+      store.users.some((u) => u.id !== user.id && u.email.toLowerCase() === email)
+    ) {
+      res.status(409).json({ error: 'Another account already uses that email address.' });
+      return;
     }
 
-    const newUser: StoredUser = {
-      id: crypto.randomUUID(),
-      email,
-      emailVisible,
-      displayName,
-      bio,
-      avatarUrl,
-      passwordHash,
-      salt,
-      createdAt: new Date().toISOString(),
-    };
-    store.users.push(newUser);
+    user.displayName = displayName;
+    user.bio = bio;
+    if (email) {
+      user.email = email;
+    }
+    user.emailVisible = emailVisible;
+    if (body.avatarUrl !== undefined) {
+      user.avatarUrl = avatarUrl;
+    }
+    if (clearMaturePassword) {
+      user.maturePasswordHash = '';
+      user.matureSalt = '';
+    } else if (maturePassword && maturePassword.length >= 4) {
+      const { hash, salt } = hashPassword(maturePassword);
+      user.maturePasswordHash = hash;
+      user.matureSalt = salt;
+    }
+    user.profileCompleted = true;
     saveStore(store);
 
-    const token = signToken({ sub: newUser.id });
-    res.json({ token, profile: toClientProfile(newUser) });
-  });
+    res.json({ profile: toClientProfile(user) });
+  };
+
+  app.put('/api/profile', requireAuth, handleUpdateProfile);
+  app.post('/api/profile', requireAuth, handleUpdateProfile);
 
   app.get('/api/profile/me', requireAuth, (req: AuthedRequest, res) => {
     const store = ensureStore();
@@ -506,7 +581,11 @@ async function startServer() {
   // Public community profiles (strictly omits email when emailVisible is false)
   app.get('/api/profiles/public', (_req, res) => {
     const store = ensureStore();
-    const profiles = store.users.slice(-12).reverse().map(toPublicProfile);
+    const profiles = store.users
+      .filter((u) => Boolean(u.profileCompleted || u.bio || u.avatarUrl))
+      .slice(-12)
+      .reverse()
+      .map(toPublicProfile);
     res.json({ profiles });
   });
 
@@ -523,22 +602,21 @@ async function startServer() {
     const user = userId ? store.users.find((u) => u.id === userId) : undefined;
 
     if (!user) {
-      // Guest listener unlocking mature books for the current session after setting a passcode
       res.json({ unlocked: true, hasMaturePassword: false });
       return;
     }
 
-    if (!user.passwordHash) {
+    if (!user.maturePasswordHash || !user.matureSalt) {
       // First time setting an optional mature-content password on this profile
       const { hash, salt } = hashPassword(password);
-      user.passwordHash = hash;
-      user.salt = salt;
+      user.maturePasswordHash = hash;
+      user.matureSalt = salt;
       saveStore(store);
       res.json({ unlocked: true, hasMaturePassword: true });
       return;
     }
 
-    if (!verifyPassword(password, user.passwordHash, user.salt)) {
+    if (!verifyPassword(password, user.maturePasswordHash, user.matureSalt)) {
       res.status(401).json({ error: 'Incorrect password for mature titles.' });
       return;
     }

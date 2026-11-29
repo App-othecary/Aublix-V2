@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AuthModal } from './components/AuthModal';
 import { BookCard } from './components/BookCard';
 import { BookCarouselRail } from './components/BookCarouselRail';
 import { BookDetailDrawer } from './components/BookDetailDrawer';
@@ -42,12 +43,15 @@ const CATEGORY_FILTERS: GenreCategory[] = [
 function StreamingAppShell() {
   const {
     user,
+    needsProfileOnboarding,
+    dismissProfileOnboarding,
     publicProfiles,
     savedBooks,
     progressMap,
     continueListening,
     isBookSaved,
     toggleSaveBook,
+    openAuthModal,
     openProfileModal,
     saveProfile,
     matureUnlocked,
@@ -64,6 +68,17 @@ function StreamingAppShell() {
   const [searchResults, setSearchResults] = useState<Audiobook[]>(FULL_CATALOG);
   const [isSearching, setIsSearching] = useState(false);
   const [togglingVisibility, setTogglingVisibility] = useState(false);
+
+  // Immediately after creating a new account, guide the user to create their bio & profile details
+  useEffect(() => {
+    if (user && needsProfileOnboarding) {
+      setActiveTab('profile');
+      openProfileModal(
+        'Your account is ready. Now add your profile photo, write a bio, and choose email visibility.'
+      );
+      dismissProfileOnboarding();
+    }
+  }, [user, needsProfileOnboarding, openProfileModal, dismissProfileOnboarding]);
 
   const handleOpenBook = useCallback(
     (book: Audiobook) => {
@@ -240,11 +255,11 @@ function StreamingAppShell() {
             ) : (
               <button
                 type="button"
-                onClick={() => openProfileModal()}
+                onClick={() => openAuthModal('signin')}
                 className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#E5A93C] px-4 text-xs font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
               >
                 <User className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Create Profile</span>
+                <span>Sign In</span>
               </button>
             )}
           </div>
@@ -549,23 +564,38 @@ function StreamingAppShell() {
                   aria-hidden="true"
                 />
                 <h2 className="font-display mt-4 text-xl font-semibold text-[#F4F1EA]">
-                  Save books & track progress
+                  Sign in to save books & track progress
                 </h2>
                 <p className="mx-auto mt-2 max-w-md text-sm text-[#9BA1AE]">
-                  Set up a quick reader profile—no password required—to bookmark
-                  titles and pick up right where you paused.
+                  Create an account or sign in to bookmark titles, pick up right where
+                  you paused, and customize your reader profile.
                 </p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openProfileModal(
-                      'Create your reader profile to save books and sync timestamps.'
-                    )
-                  }
-                  className="mt-6 inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-6 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854]"
-                >
-                  Create Profile
-                </button>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAuthModal(
+                        'signin',
+                        'Sign in to save books and sync timestamps.'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-6 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854]"
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openAuthModal(
+                        'signup',
+                        'Create an account to unlock your library and reader profile.'
+                      )
+                    }
+                    className="inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.08] px-5 text-sm font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.14]"
+                  >
+                    Create Account
+                  </button>
+                </div>
               </div>
             ) : (
               <>
@@ -692,11 +722,11 @@ function StreamingAppShell() {
                       <button
                         type="button"
                         onClick={signOut}
-                        aria-label="Clear active profile session"
+                        aria-label="Sign out of your account"
                         className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/[0.05] px-3.5 text-xs font-medium text-[#9BA1AE] ring-1 ring-white/[0.08] transition-colors hover:bg-white/[0.1] hover:text-white"
                       >
                         <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Reset</span>
+                        <span>Sign Out</span>
                       </button>
                     </div>
                   </div>
@@ -802,20 +832,29 @@ function StreamingAppShell() {
             ) : (
               <div className="rounded-2xl bg-[#13161D] p-6 ring-1 ring-white/[0.08]">
                 <h2 className="font-display text-lg font-semibold text-[#F4F1EA]">
-                  Set Up Your Profile
+                  Sign In to Create Your Profile
                 </h2>
                 <p className="mt-1.5 text-sm text-[#9BA1AE]">
-                  Add a profile picture, write a short bio, and choose whether your
-                  email is visible or invisible to others. No password is needed unless
-                  you want to unlock mature titles.
+                  Create an account or sign in first—then you can upload your profile
+                  photo, write a bio, choose whether your email is visible to others,
+                  and optionally protect mature titles.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => openProfileModal()}
-                  className="mt-5 inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-5 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854]"
-                >
-                  Create Profile
-                </button>
+                <div className="mt-5 flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('signin')}
+                    className="inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-5 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854]"
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('signup')}
+                    className="inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.08] px-5 text-sm font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.14]"
+                  >
+                    Create Account
+                  </button>
+                </div>
               </div>
             )}
 
@@ -929,6 +968,7 @@ function StreamingAppShell() {
         book={selectedBook}
         onClose={() => setSelectedBook(null)}
       />
+      <AuthModal />
       <ProfileModal />
       <MatureGateModal />
     </div>

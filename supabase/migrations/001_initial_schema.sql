@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   bio TEXT DEFAULT '',
   avatar_url TEXT,
   has_mature_password BOOLEAN NOT NULL DEFAULT FALSE,
+  profile_completed BOOLEAN NOT NULL DEFAULT FALSE,
   preferred_speed NUMERIC(3,2) NOT NULL DEFAULT 1.00,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
