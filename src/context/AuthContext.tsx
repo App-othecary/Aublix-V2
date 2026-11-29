@@ -51,6 +51,7 @@ interface AuthContextValue {
   user: UserProfile | null;
   isAuthLoading: boolean;
   isSupabaseMode: boolean;
+  supabaseClient: SupabaseClient | null;
   supabaseConfigIssue: string | null;
   needsProfileOnboarding: boolean;
   dismissProfileOnboarding: () => void;
@@ -896,6 +897,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         isAuthLoading,
         isSupabaseMode: Boolean(supabaseClient),
+        supabaseClient,
         supabaseConfigIssue,
         needsProfileOnboarding,
         dismissProfileOnboarding,

@@ -79,3 +79,26 @@ export interface PublicProfilePreview {
 export type PlaybackSpeed = 1 | 1.25 | 1.5 | 2;
 
 export type SleepTimerMode = 'off' | '15m' | '30m' | 'end_of_chapter';
+
+export interface TopBookRpcRow {
+  book_id: string;
+  book_title: string;
+  book_author: string;
+  cover_url: string;
+  listener_count: number;
+}
+
+export interface RankedAudiobook {
+  rank: number;
+  book: Audiobook;
+  listenerCount: number;
+  isFallback: boolean;
+}
+
+export interface PersonalizedRecommendationsResult {
+  seedBook: Audiobook | null;
+  heading: string;
+  subtitle: string;
+  books: Audiobook[];
+}
+

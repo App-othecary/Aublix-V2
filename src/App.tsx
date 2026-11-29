@@ -22,6 +22,8 @@ import { HeroBanner } from './components/HeroBanner';
 import { MatureGateModal } from './components/MatureGateModal';
 import { MiniPlayer } from './components/MiniPlayer';
 import { ProfileModal } from './components/ProfileModal';
+import { RecommendedCarouselRail } from './components/RecommendedCarouselRail';
+import { Top10CarouselRail } from './components/Top10CarouselRail';
 import { AudioPlayerProvider, useAudioPlayer } from './context/AudioPlayerContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { FULL_CATALOG, mergeCatalogBooks } from './data/catalog';
@@ -31,8 +33,18 @@ import {
   loadPersistedCatalogBooks,
   scanLibriVoxAndMerge,
 } from './lib/catalog';
+import {
+  buildPersonalizedRecommendations,
+  fetchTop10Books,
+  fetchUserRecentProgress,
+} from './lib/discovery';
 import { formatDurationCompact } from './lib/format';
-import { Audiobook, GenreCategory } from './types/audiobook';
+import {
+  Audiobook,
+  GenreCategory,
+  ListeningProgress,
+  RankedAudiobook,
+} from './types/audiobook';
 
 type NavTab = 'discover' | 'browse' | 'library' | 'profile';
 
@@ -48,6 +60,7 @@ const CATEGORY_FILTERS: GenreCategory[] = [
 function StreamingAppShell() {
   const {
     user,
+    supabaseClient,
     needsProfileOnboarding,
     dismissProfileOnboarding,
     publicProfiles,
@@ -75,6 +88,9 @@ function StreamingAppShell() {
   const [addedNotice, setAddedNotice] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [togglingVisibility, setTogglingVisibility] = useState(false);
+  const [top10Books, setTop10Books] = useState<RankedAudiobook[]>([]);
+  const [isTop10Loading, setIsTop10Loading] = useState(true);
+  const [recentProgress, setRecentProgress] = useState<ListeningProgress[]>([]);
 
   const catalogBooks = useMemo(
     () => mergeCatalogBooks(FULL_CATALOG, discoveredBooks),
@@ -95,6 +111,51 @@ function StreamingAppShell() {
       active = false;
     };
   }, []);
+
+  const progressBookCount = Object.keys(progressMap).length;
+
+  // Fetch global Top 10 community chart (works for both guests and signed-in listeners)
+  useEffect(() => {
+    let active = true;
+    setIsTop10Loading(true);
+    fetchTop10Books(catalogBooks, supabaseClient).then((ranked) => {
+      if (active) {
+        setTop10Books(ranked);
+        setIsTop10Loading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [catalogBooks, supabaseClient, progressBookCount]);
+
+  // Fetch recent listens for signed-in personalized recommendations
+  useEffect(() => {
+    let active = true;
+    if (!user) {
+      setRecentProgress([]);
+      return;
+    }
+    fetchUserRecentProgress(user.id, supabaseClient, progressMap).then((rows) => {
+      if (active) {
+        setRecentProgress(rows);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, supabaseClient, progressMap]);
+
+  const recommendations = useMemo(
+    () =>
+      buildPersonalizedRecommendations({
+        user,
+        catalogBooks,
+        recentProgress,
+        savedBooks,
+      }),
+    [user, catalogBooks, recentProgress, savedBooks]
+  );
 
   // Immediately after creating a new account, guide the user to create their bio & profile details
   useEffect(() => {
@@ -456,6 +517,23 @@ function StreamingAppShell() {
                     title="Continue Listening"
                     subtitle="Pick up right where you paused"
                     books={continueBooks}
+                    progressMap={progressMap}
+                    onSelectBook={handleOpenBook}
+                    onQuickPlay={handlePlayBook}
+                  />
+                )}
+
+                <Top10CarouselRail
+                  items={top10Books}
+                  progressMap={progressMap}
+                  isLoading={isTop10Loading}
+                  onSelectBook={handleOpenBook}
+                  onQuickPlay={handlePlayBook}
+                />
+
+                {user && recommendations.books.length > 0 && (
+                  <RecommendedCarouselRail
+                    recommendations={recommendations}
                     progressMap={progressMap}
                     onSelectBook={handleOpenBook}
                     onQuickPlay={handlePlayBook}

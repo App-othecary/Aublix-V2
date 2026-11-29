@@ -425,6 +425,69 @@ async function startServer() {
     res.json({ books: store.catalogBooks });
   });
 
+  // Aggregate anonymized community listening counts for the Top 10 rail (no user IDs exposed)
+  app.get('/api/catalog/top10', (_req, res) => {
+    const store = ensureStore();
+    const grouped = new Map<
+      string,
+      {
+        book_id: string;
+        book_title: string;
+        book_author: string;
+        cover_url: string;
+        users: Set<string>;
+        latestAt: string;
+      }
+    >();
+
+    for (const entry of store.progress) {
+      if (!entry.bookId) continue;
+      const snap = (entry.bookSnapshot || {}) as Record<string, unknown>;
+      const title = typeof snap.title === 'string' && snap.title ? snap.title : entry.bookId;
+      const author =
+        typeof snap.author === 'string' && snap.author ? snap.author : 'Public Domain Author';
+      const coverUrl = typeof snap.coverUrl === 'string' ? snap.coverUrl : '';
+
+      const existing = grouped.get(entry.bookId);
+      if (existing) {
+        existing.users.add(entry.userId);
+        if (entry.lastListenedAt > existing.latestAt) {
+          existing.latestAt = entry.lastListenedAt;
+        }
+        if (!existing.cover_url && coverUrl) existing.cover_url = coverUrl;
+      } else {
+        grouped.set(entry.bookId, {
+          book_id: entry.bookId,
+          book_title: title,
+          book_author: author,
+          cover_url: coverUrl,
+          users: new Set([entry.userId]),
+          latestAt: entry.lastListenedAt || '',
+        });
+      }
+    }
+
+    const rows = Array.from(grouped.values())
+      .map((item) => ({
+        book_id: item.book_id,
+        book_title: item.book_title,
+        book_author: item.book_author,
+        cover_url: item.cover_url,
+        listener_count: item.users.size,
+        latestAt: item.latestAt,
+      }))
+      .sort((a, b) => {
+        if (b.listener_count !== a.listener_count) {
+          return b.listener_count - a.listener_count;
+        }
+        return b.latestAt.localeCompare(a.latestAt);
+      })
+      .slice(0, 10)
+      .map(({ latestAt: _latestAt, ...row }) => row);
+
+    res.json({ books: rows });
+  });
+
   // Live Public Domain Search via Internet Archive (LibriVox collection)
   // Scans LibriVox on every search and adds missing books to the site catalog
   app.get('/api/catalog/search', async (req, res) => {
