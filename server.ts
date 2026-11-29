@@ -53,6 +53,7 @@ interface LocalStore {
   users: StoredUser[];
   savedBooks: StoredSavedBook[];
   progress: StoredProgress[];
+  catalogBooks: Array<Record<string, unknown>>;
 }
 
 let memoryStore: LocalStore | null = null;
@@ -64,7 +65,12 @@ function ensureStore(): LocalStore {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     if (!fs.existsSync(STORE_PATH)) {
-      const empty: LocalStore = { users: [], savedBooks: [], progress: [] };
+      const empty: LocalStore = {
+        users: [],
+        savedBooks: [],
+        progress: [],
+        catalogBooks: [],
+      };
       fs.writeFileSync(STORE_PATH, JSON.stringify(empty, null, 2), 'utf8');
       memoryStore = empty;
       return memoryStore;
@@ -75,10 +81,11 @@ function ensureStore(): LocalStore {
       users: Array.isArray(parsed.users) ? parsed.users : [],
       savedBooks: Array.isArray(parsed.savedBooks) ? parsed.savedBooks : [],
       progress: Array.isArray(parsed.progress) ? parsed.progress : [],
+      catalogBooks: Array.isArray(parsed.catalogBooks) ? parsed.catalogBooks : [],
     };
     return memoryStore;
   } catch {
-    memoryStore = { users: [], savedBooks: [], progress: [] };
+    memoryStore = { users: [], savedBooks: [], progress: [], catalogBooks: [] };
     return memoryStore;
   }
 }
@@ -377,28 +384,70 @@ async function startServer() {
     });
   });
 
+  const CLOTHBOUND_PALETTE = [
+    '#6E2B2E',
+    '#223A54',
+    '#254438',
+    '#4A314D',
+    '#7A4326',
+    '#2C364F',
+    '#4B4E2D',
+    '#5A4632',
+  ];
+
+  function pickCatalogAccent(id: string): string {
+    let hash = 0;
+    for (let i = 0; i < id.length; i += 1) {
+      hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+    }
+    return CLOTHBOUND_PALETTE[hash % CLOTHBOUND_PALETTE.length];
+  }
+
+  function normalizeCatalogKey(title: string, author: string): string {
+    const cleanTitle = title
+      .toLowerCase()
+      .replace(/,\s*by\s+.*$/i, '')
+      .replace(/\s*\(version[^)]*\)/gi, '')
+      .replace(/\s*\(ver[^)]*\)/gi, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    const cleanAuthor = author
+      .toLowerCase()
+      .replace(/^sir\s+/i, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    return `${cleanTitle}::${cleanAuthor}`;
+  }
+
+  // Return all LibriVox audiobooks previously discovered and added to the site
+  app.get('/api/catalog/books', (_req, res) => {
+    const store = ensureStore();
+    res.json({ books: store.catalogBooks });
+  });
+
   // Live Public Domain Search via Internet Archive (LibriVox collection)
+  // Scans LibriVox on every search and adds missing books to the site catalog
   app.get('/api/catalog/search', async (req, res) => {
     const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    if (!rawQuery || rawQuery.length > 100) {
-      res.json({ books: [] });
+    const sanitized = rawQuery.replace(/[^a-zA-Z0-9\s'-]/g, ' ').trim();
+    if (!sanitized || sanitized.length < 2 || rawQuery.length > 100) {
+      res.json({ books: [], newlyAddedCount: 0 });
       return;
     }
 
-    const cacheKey = `search:${rawQuery.toLowerCase()}`;
+    const cacheKey = `search:${sanitized.toLowerCase()}`;
     const cached = archiveCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      res.json({ books: cached.data });
+      res.json({ books: cached.data, newlyAddedCount: 0 });
       return;
     }
 
     try {
-      const sanitized = rawQuery.replace(/[^a-zA-Z0-9\s'-]/g, ' ').trim();
-      const iaQuery = `(${sanitized}) AND collection:librivoxaudio AND mediatype:audio AND language:(eng OR English)`;
-      const searchUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(iaQuery)}&fl[]=identifier,title,creator,description,subject,date,runtime&sort[]=downloads+desc&rows=8&output=json`;
-      const response = await fetch(searchUrl, { signal: AbortSignal.timeout(4000) });
+      const iaQuery = `(title:(${sanitized}) OR creator:(${sanitized}) OR (${sanitized})) AND collection:librivoxaudio AND mediatype:audio AND language:(eng OR English)`;
+      const searchUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(iaQuery)}&fl[]=identifier,title,creator,description,subject,date,runtime&sort[]=downloads+desc&rows=10&output=json`;
+      const response = await fetch(searchUrl, { signal: AbortSignal.timeout(4500) });
       if (!response.ok) {
-        res.json({ books: [] });
+        res.json({ books: [], newlyAddedCount: 0 });
         return;
       }
 
@@ -437,20 +486,21 @@ async function startServer() {
             return {
               id,
               archiveId: id,
-              title: cleanText(doc.title, 'Untitled Audiobook'),
-              author: cleanText(doc.creator, 'Public Domain Author'),
+              title: cleanText(doc.title, 'Untitled Audiobook').slice(0, 180),
+              author: cleanText(doc.creator, 'Public Domain Author').slice(0, 120),
               narrator: 'LibriVox Volunteer',
-              edition: 'Internet Archive Public Domain',
+              edition: 'LibriVox Public Domain',
               year: Number(String(doc.date || '').slice(0, 4)) || 1900,
               genre: mapSubjectToGenre(subjectStr),
               synopsis:
-                cleanText(doc.description).slice(0, 320) ||
+                cleanText(doc.description).slice(0, 360) ||
                 'Free public-domain audiobook recording from the LibriVox and Internet Archive collection.',
               coverUrl: '',
-              coverAccent: '#6E2B2E',
+              coverAccent: pickCatalogAccent(id),
               totalDurationSeconds,
               chapters,
-              source: 'librivox',
+              source: 'librivox' as const,
+              chaptersPrebaked: true,
             };
           } catch {
             return null;
@@ -458,11 +508,42 @@ async function startServer() {
         })
       );
 
-      const validBooks = enriched.filter(Boolean);
+      const validBooks = enriched.filter((b): b is NonNullable<typeof b> => Boolean(b));
       archiveCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, data: validBooks });
-      res.json({ books: validBooks });
+
+      // Add any newly discovered LibriVox books to the site's persisted catalog
+      const store = ensureStore();
+      const existingIds = new Set(
+        store.catalogBooks.map((b) => String(b.id || ''))
+      );
+      const existingKeys = new Set(
+        store.catalogBooks.map((b) =>
+          normalizeCatalogKey(String(b.title || ''), String(b.author || ''))
+        )
+      );
+
+      let newlyAddedCount = 0;
+      for (const book of validBooks) {
+        const key = normalizeCatalogKey(book.title, book.author);
+        if (existingIds.has(book.id) || existingKeys.has(key)) {
+          continue;
+        }
+        existingIds.add(book.id);
+        existingKeys.add(key);
+        store.catalogBooks.unshift(book);
+        newlyAddedCount += 1;
+      }
+
+      if (newlyAddedCount > 0) {
+        if (store.catalogBooks.length > 500) {
+          store.catalogBooks = store.catalogBooks.slice(0, 500);
+        }
+        saveStore(store);
+      }
+
+      res.json({ books: validBooks, newlyAddedCount });
     } catch {
-      res.json({ books: [] });
+      res.json({ books: [], newlyAddedCount: 0 });
     }
   });
 

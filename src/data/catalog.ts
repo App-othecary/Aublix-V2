@@ -55,7 +55,7 @@ const CLOTHBOUND_PALETTE = [
   '#5A4632', // Espresso Umber
 ];
 
-function pickClothAccent(id: string): string {
+export function pickClothAccent(id: string): string {
   let hash = 0;
   for (let i = 0; i < id.length; i += 1) {
     hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
@@ -63,7 +63,7 @@ function pickClothAccent(id: string): string {
   return CLOTHBOUND_PALETTE[hash % CLOTHBOUND_PALETTE.length];
 }
 
-function normalizeTitleKey(title: string, author: string): string {
+export function normalizeTitleKey(title: string, author: string): string {
   const cleanTitle = title
     .toLowerCase()
     .replace(/,\s*by\s+.*$/i, '')
@@ -166,3 +166,32 @@ export const FULL_CATALOG: Audiobook[] = [
   ...curatedEnriched,
   ...additionalTopBooks,
 ].map(attachMatureFlag);
+
+export function mergeCatalogBooks(
+  baseBooks: Audiobook[],
+  extraBooks: Audiobook[]
+): Audiobook[] {
+  if (!extraBooks.length) return baseBooks;
+  const seenBookIds = new Set(baseBooks.map((b) => b.id));
+  const seenKeys = new Set(
+    baseBooks.map((b) => normalizeTitleKey(b.title, b.author))
+  );
+  const uniqueExtra: Audiobook[] = [];
+
+  for (const raw of extraBooks) {
+    if (!raw || !raw.id || !raw.title) continue;
+    const key = normalizeTitleKey(raw.title, raw.author || '');
+    if (seenBookIds.has(raw.id) || seenKeys.has(key)) continue;
+    seenBookIds.add(raw.id);
+    seenKeys.add(key);
+    uniqueExtra.push(
+      attachMatureFlag({
+        ...raw,
+        coverAccent: raw.coverAccent || pickClothAccent(raw.id),
+        chaptersPrebaked: true,
+      })
+    );
+  }
+
+  return uniqueExtra.length > 0 ? [...uniqueExtra, ...baseBooks] : baseBooks;
+}

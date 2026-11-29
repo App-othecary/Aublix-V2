@@ -12,7 +12,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { BookCard } from './components/BookCard';
 import { BookCarouselRail } from './components/BookCarouselRail';
@@ -24,8 +24,13 @@ import { MiniPlayer } from './components/MiniPlayer';
 import { ProfileModal } from './components/ProfileModal';
 import { AudioPlayerProvider, useAudioPlayer } from './context/AudioPlayerContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { FULL_CATALOG } from './data/catalog';
-import { filterBooksByCategory, searchAudiobooks } from './lib/catalog';
+import { FULL_CATALOG, mergeCatalogBooks } from './data/catalog';
+import {
+  filterBooksByCategory,
+  filterLocalCatalog,
+  loadPersistedCatalogBooks,
+  scanLibriVoxAndMerge,
+} from './lib/catalog';
 import { formatDurationCompact } from './lib/format';
 import { Audiobook, GenreCategory } from './types/audiobook';
 
@@ -65,9 +70,31 @@ function StreamingAppShell() {
   const [selectedBook, setSelectedBook] = useState<Audiobook | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<GenreCategory>('All');
-  const [searchResults, setSearchResults] = useState<Audiobook[]>(FULL_CATALOG);
+  const [discoveredBooks, setDiscoveredBooks] = useState<Audiobook[]>([]);
+  const [remoteSearchHits, setRemoteSearchHits] = useState<Audiobook[]>([]);
+  const [addedNotice, setAddedNotice] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [togglingVisibility, setTogglingVisibility] = useState(false);
+
+  const catalogBooks = useMemo(
+    () => mergeCatalogBooks(FULL_CATALOG, discoveredBooks),
+    [discoveredBooks]
+  );
+  const catalogBooksRef = useRef(catalogBooks);
+  catalogBooksRef.current = catalogBooks;
+
+  // Load any previously discovered LibriVox books saved in the server/browser catalog
+  useEffect(() => {
+    let active = true;
+    loadPersistedCatalogBooks().then((books) => {
+      if (active && books.length > 0) {
+        setDiscoveredBooks((prev) => mergeCatalogBooks(prev, books));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Immediately after creating a new account, guide the user to create their bio & profile details
   useEffect(() => {
@@ -110,30 +137,55 @@ function StreamingAppShell() {
     }
   };
 
-  // Instant search across the Top 100+ static catalog, falling back to Archive.org only if unmatched
+  // Always scan LibriVox on searches (>= 2 chars) and add unseen titles to the site catalog
   useEffect(() => {
-    let active = true;
     const trimmed = searchQuery.trim();
-    if (!trimmed) {
-      setSearchResults(FULL_CATALOG);
+    if (!trimmed || trimmed.length < 2) {
+      setRemoteSearchHits([]);
+      setAddedNotice(null);
       setIsSearching(false);
       return;
     }
 
+    const controller = new AbortController();
     setIsSearching(true);
+    setRemoteSearchHits([]);
+    setAddedNotice(null);
+
     const timer = window.setTimeout(async () => {
-      const books = await searchAudiobooks(trimmed);
-      if (active) {
-        setSearchResults(books);
-        setIsSearching(false);
+      try {
+        const { results, newlyAdded } = await scanLibriVoxAndMerge(
+          trimmed,
+          catalogBooksRef.current,
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+
+        if (newlyAdded.length > 0) {
+          setDiscoveredBooks((prev) => mergeCatalogBooks(prev, newlyAdded));
+          setAddedNotice(
+            `Added ${newlyAdded.length} new ${newlyAdded.length === 1 ? 'title' : 'titles'} from LibriVox to Aublix`
+          );
+        }
+        setRemoteSearchHits(results);
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearching(false);
+        }
       }
-    }, 240);
+    }, 380);
 
     return () => {
-      active = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [searchQuery]);
+
+  const searchResults = useMemo(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return catalogBooks;
+    return mergeCatalogBooks(filterLocalCatalog(catalogBooks, trimmed), remoteSearchHits);
+  }, [catalogBooks, searchQuery, remoteSearchHits]);
 
   const filteredBooks = useMemo(
     () => filterBooksByCategory(searchResults, selectedCategory),
@@ -141,34 +193,40 @@ function StreamingAppShell() {
   );
 
   const featuredBook = useMemo(
-    () => FULL_CATALOG.find((b) => b.featured) || FULL_CATALOG[0],
-    []
+    () => catalogBooks.find((b) => b.featured) || catalogBooks[0],
+    [catalogBooks]
   );
 
   const popularClassics = useMemo(
     () =>
-      FULL_CATALOG.filter(
-        (b) => b.genre === 'Classics' || b.genre === 'Philosophy'
-      ).slice(0, 16),
-    []
+      catalogBooks
+        .filter((b) => b.genre === 'Classics' || b.genre === 'Philosophy')
+        .slice(0, 16),
+    [catalogBooks]
   );
 
   const shortListens = useMemo(
     () =>
-      FULL_CATALOG.filter((b) => b.totalDurationSeconds <= 3 * 3600).slice(0, 16),
-    []
+      catalogBooks
+        .filter((b) => b.totalDurationSeconds <= 3 * 3600)
+        .slice(0, 16),
+    [catalogBooks]
   );
 
   const mysteryGothic = useMemo(
     () =>
-      FULL_CATALOG.filter((b) => b.genre === 'Mystery & Gothic').slice(0, 16),
-    []
+      catalogBooks
+        .filter((b) => b.genre === 'Mystery & Gothic')
+        .slice(0, 16),
+    [catalogBooks]
   );
 
   const sciFiFantasy = useMemo(
     () =>
-      FULL_CATALOG.filter((b) => b.genre === 'Sci-Fi & Fantasy').slice(0, 16),
-    []
+      catalogBooks
+        .filter((b) => b.genre === 'Sci-Fi & Fantasy')
+        .slice(0, 16),
+    [catalogBooks]
   );
 
   const continueBooks = useMemo(
@@ -180,8 +238,8 @@ function StreamingAppShell() {
   );
 
   const sampleMatureBook = useMemo(
-    () => FULL_CATALOG.find((b) => b.isMature) || FULL_CATALOG[0],
-    []
+    () => catalogBooks.find((b) => b.isMature) || catalogBooks[0],
+    [catalogBooks]
   );
 
   const isFilteringDiscover =
@@ -329,17 +387,23 @@ function StreamingAppShell() {
 
             {isFilteringDiscover ? (
               <section aria-label="Filtered results" className="space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display text-xl font-semibold text-[#F4F1EA]">
                     {searchQuery.trim()
                       ? `Results for "${searchQuery.trim()}"`
                       : selectedCategory}
                   </h2>
-                  {isSearching && (
+                  {isSearching ? (
                     <span className="inline-flex items-center gap-1.5 text-xs text-[#9BA1AE]">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      <span>Searching archive</span>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" aria-hidden="true" />
+                      <span>Scanning LibriVox library</span>
                     </span>
+                  ) : (
+                    addedNotice && (
+                      <span className="text-xs font-medium text-[#E5A93C]">
+                        {addedNotice}
+                      </span>
+                    )
                   )}
                 </div>
 
@@ -447,7 +511,7 @@ function StreamingAppShell() {
                   Browse Catalog
                 </h1>
                 <p className="mt-1 text-sm text-[#9BA1AE]">
-                  Explore {FULL_CATALOG.length} public-domain LibriVox audiobooks or search for more.
+                  Explore {catalogBooks.length} public-domain LibriVox audiobooks or search to scan and add more.
                 </p>
               </div>
               <span className="font-mono-tabular text-xs text-[#8C93A1]">
@@ -506,11 +570,15 @@ function StreamingAppShell() {
               })}
             </div>
 
-            {isSearching && (
+            {isSearching ? (
               <div className="flex items-center gap-2 text-xs text-[#9BA1AE]">
                 <Loader2 className="h-4 w-4 animate-spin text-[#E5A93C]" aria-hidden="true" />
-                <span>Fetching public-domain recordings from Internet Archive...</span>
+                <span>Scanning LibriVox library for matching recordings...</span>
               </div>
+            ) : (
+              addedNotice && (
+                <p className="text-xs font-medium text-[#E5A93C]">{addedNotice}</p>
+              )
             )}
 
             {filteredBooks.length === 0 && !isSearching ? (
@@ -914,10 +982,10 @@ function StreamingAppShell() {
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-[#9BA1AE]">
                 All recordings in Aublix are free, public-domain works sourced from
-                LibriVox volunteers and hosted by the Internet Archive. The built-in
-                catalog includes {FULL_CATALOG.length} complete works (
+                LibriVox volunteers and hosted by the Internet Archive. The catalog
+                currently includes {catalogBooks.length} complete works (
                 {formatDurationCompact(
-                  FULL_CATALOG.reduce((s, b) => s + b.totalDurationSeconds, 0)
+                  catalogBooks.reduce((s, b) => s + b.totalDurationSeconds, 0)
                 )}{' '}
                 total runtime), with audio streaming directly from Archive.org.
               </p>
