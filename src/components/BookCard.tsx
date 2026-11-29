@@ -79,6 +79,14 @@ export function BookCard({
               ? `${formatDurationCompact(remainingSeconds)} left`
               : formatDurationCompact(book.totalDurationSeconds)}
           </span>
+          {book.isMature && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="shrink-0 text-[11px] font-medium text-[#E5A93C]">
+                Mature
+              </span>
+            </>
+          )}
         </div>
       </button>
     </article>

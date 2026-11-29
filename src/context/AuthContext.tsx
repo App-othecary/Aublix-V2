@@ -10,32 +10,50 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   Audiobook,
   ListeningProgress,
+  PublicProfilePreview,
   SavedBook,
   UserProfile,
 } from '../types/audiobook';
+
+export interface SaveProfileInput {
+  displayName: string;
+  bio: string;
+  email: string;
+  emailVisible: boolean;
+  avatarUrl: string;
+  maturePassword?: string;
+  clearMaturePassword?: boolean;
+}
+
+interface PendingMatureGate {
+  book: Audiobook;
+  onUnlocked: () => void;
+}
 
 interface AuthContextValue {
   user: UserProfile | null;
   isAuthLoading: boolean;
   isSupabaseMode: boolean;
+  publicProfiles: PublicProfilePreview[];
+  refreshPublicProfiles: () => Promise<void>;
   savedBooks: SavedBook[];
   progressMap: Record<string, ListeningProgress>;
   continueListening: ListeningProgress[];
   isBookSaved: (bookId: string) => boolean;
   toggleSaveBook: (book: Audiobook) => Promise<void>;
   upsertProgress: (entry: Omit<ListeningProgress, 'lastListenedAt'>) => Promise<void>;
-  signInWithPassword: (email: string, password: string) => Promise<{ error?: string }>;
-  signUpWithPassword: (
-    email: string,
-    password: string,
-    displayName?: string
-  ) => Promise<{ error?: string; notice?: string }>;
-  signInWithMagicLink: (email: string) => Promise<{ error?: string; notice?: string }>;
+  saveProfile: (input: SaveProfileInput) => Promise<{ error?: string }>;
+  matureUnlocked: boolean;
+  pendingMatureGate: PendingMatureGate | null;
+  requestMatureAccess: (book: Audiobook, onUnlocked: () => void) => void;
+  closeMatureGate: () => void;
+  unlockMatureContent: (password: string) => Promise<{ error?: string }>;
+  lockMatureContent: () => void;
   signOut: () => Promise<void>;
-  authModalOpen: boolean;
-  authPromptReason: string | null;
-  openAuthModal: (reason?: string) => void;
-  closeAuthModal: () => void;
+  profileModalOpen: boolean;
+  profilePromptReason: string | null;
+  openProfileModal: (reason?: string) => void;
+  closeProfileModal: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -44,25 +62,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [localToken, setLocalToken] = useState<string | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(isSupabaseConfigured);
+  const [publicProfiles, setPublicProfiles] = useState<PublicProfilePreview[]>([]);
   const [savedBooks, setSavedBooks] = useState<SavedBook[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, ListeningProgress>>({});
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authPromptReason, setAuthPromptReason] = useState<string | null>(null);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profilePromptReason, setProfilePromptReason] = useState<string | null>(null);
+  const [matureUnlocked, setMatureUnlocked] = useState(false);
+  const [pendingMatureGate, setPendingMatureGate] = useState<PendingMatureGate | null>(null);
+
+  const refreshPublicProfiles = useCallback(async () => {
+    try {
+      const res = await fetch('/api/profiles/public');
+      if (!res.ok) return;
+      const json = (await res.json()) as { profiles?: PublicProfilePreview[] };
+      if (Array.isArray(json.profiles)) {
+        setPublicProfiles(json.profiles);
+      }
+    } catch {
+      // Ignore transient preview errors
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshPublicProfiles();
+  }, [refreshPublicProfiles]);
 
   const loadSupabaseUserData = useCallback(async (userId: string) => {
     if (!supabase) return;
-    const [{ data: savedRows }, { data: progressRows }] = await Promise.all([
-      supabase
-        .from('saved_books')
-        .select('book_id, saved_at, book_snapshot')
-        .eq('user_id', userId)
-        .order('saved_at', { ascending: false }),
-      supabase
-        .from('listening_progress')
-        .select('*')
-        .eq('user_id', userId)
-        .order('last_listened_at', { ascending: false }),
-    ]);
+    const [{ data: profileRow }, { data: savedRows }, { data: progressRows }] =
+      await Promise.all([
+        supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
+        supabase
+          .from('saved_books')
+          .select('book_id, saved_at, book_snapshot')
+          .eq('user_id', userId)
+          .order('saved_at', { ascending: false }),
+        supabase
+          .from('listening_progress')
+          .select('*')
+          .eq('user_id', userId)
+          .order('last_listened_at', { ascending: false }),
+      ]);
+
+    if (profileRow) {
+      setUser((prev) => ({
+        id: userId,
+        email: profileRow.email || prev?.email || '',
+        emailVisible: Boolean(profileRow.email_visible),
+        displayName:
+          profileRow.display_name ||
+          prev?.displayName ||
+          (profileRow.email ? profileRow.email.split('@')[0] : 'Reader'),
+        bio: profileRow.bio || '',
+        avatarUrl: profileRow.avatar_url || '',
+        hasMaturePassword: Boolean(profileRow.has_mature_password),
+        authProvider: 'supabase',
+      }));
+    }
 
     if (Array.isArray(savedRows)) {
       setSavedBooks(
@@ -97,35 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const loadLocalUserData = useCallback(async (token: string) => {
-    try {
-      const headers = { Authorization: `Bearer ${token}` };
-      const [libRes, progRes] = await Promise.all([
-        fetch('/api/library', { headers }),
-        fetch('/api/progress', { headers }),
-      ]);
-      if (libRes.ok) {
-        const libJson = (await libRes.json()) as { savedBooks?: SavedBook[] };
-        if (Array.isArray(libJson.savedBooks)) {
-          setSavedBooks(libJson.savedBooks);
-        }
-      }
-      if (progRes.ok) {
-        const progJson = (await progRes.json()) as { progress?: ListeningProgress[] };
-        if (Array.isArray(progJson.progress)) {
-          const nextMap: Record<string, ListeningProgress> = {};
-          for (const p of progJson.progress) {
-            nextMap[p.bookId] = p;
-          }
-          setProgressMap(nextMap);
-        }
-      }
-    } catch {
-      // Keep current state on transient network failure
-    }
-  }, []);
-
-  // Initialize Supabase auth listener when configured
+  // Initialize Supabase session listener if configured
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
       setIsAuthLoading(false);
@@ -140,10 +168,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser({
           id: session.user.id,
           email,
+          emailVisible: false,
           displayName:
             (session.user.user_metadata?.display_name as string) ||
-            email.split('@')[0] ||
-            'Reader',
+            (email ? email.split('@')[0] : 'Reader'),
+          bio: '',
+          avatarUrl: '',
+          hasMaturePassword: false,
           authProvider: 'supabase',
         });
         loadSupabaseUserData(session.user.id);
@@ -157,10 +188,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser({
           id: session.user.id,
           email,
+          emailVisible: false,
           displayName:
             (session.user.user_metadata?.display_name as string) ||
-            email.split('@')[0] ||
-            'Reader',
+            (email ? email.split('@')[0] : 'Reader'),
+          bio: '',
+          avatarUrl: '',
+          hasMaturePassword: false,
           authProvider: 'supabase',
         });
         loadSupabaseUserData(session.user.id);
@@ -177,111 +211,133 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [loadSupabaseUserData]);
 
-  const openAuthModal = useCallback((reason?: string) => {
-    setAuthPromptReason(reason || null);
-    setAuthModalOpen(true);
+  const openProfileModal = useCallback((reason?: string) => {
+    setProfilePromptReason(reason || null);
+    setProfileModalOpen(true);
   }, []);
 
-  const closeAuthModal = useCallback(() => {
-    setAuthModalOpen(false);
-    setAuthPromptReason(null);
+  const closeProfileModal = useCallback(() => {
+    setProfileModalOpen(false);
+    setProfilePromptReason(null);
   }, []);
 
-  const signInWithPassword = useCallback(
-    async (email: string, password: string): Promise<{ error?: string }> => {
-      if (isSupabaseConfigured && supabase) {
-        const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const saveProfile = useCallback(
+    async (input: SaveProfileInput): Promise<{ error?: string }> => {
+      if (isSupabaseConfigured && supabase && user?.authProvider === 'supabase') {
+        const { error } = await supabase.from('profiles').upsert({
+          id: user.id,
+          email: input.email,
+          email_visible: input.emailVisible,
+          display_name: input.displayName,
+          bio: input.bio,
+          avatar_url: input.avatarUrl,
+          has_mature_password: input.clearMaturePassword
+            ? false
+            : Boolean(input.maturePassword || user.hasMaturePassword),
+        });
         if (error) return { error: error.message };
-        closeAuthModal();
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                displayName: input.displayName,
+                bio: input.bio,
+                email: input.email,
+                emailVisible: input.emailVisible,
+                avatarUrl: input.avatarUrl,
+                hasMaturePassword: input.clearMaturePassword
+                  ? false
+                  : Boolean(input.maturePassword || prev.hasMaturePassword),
+              }
+            : null
+        );
+        closeProfileModal();
         return {};
       }
 
-      const res = await fetch('/api/auth/login', {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (localToken) {
+        headers.Authorization = `Bearer ${localToken}`;
+      }
+
+      const res = await fetch('/api/profile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        headers,
+        body: JSON.stringify(input),
       });
       const json = (await res.json()) as {
         token?: string;
-        user?: UserProfile;
+        profile?: UserProfile;
         error?: string;
       };
-      if (!res.ok || !json.token || !json.user) {
-        return { error: json.error || 'Unable to sign in.' };
+      if (!res.ok || !json.token || !json.profile) {
+        return { error: json.error || 'Unable to save profile.' };
       }
+
       setLocalToken(json.token);
-      setUser(json.user);
-      await loadLocalUserData(json.token);
-      closeAuthModal();
+      setUser(json.profile);
+      await refreshPublicProfiles();
+      closeProfileModal();
       return {};
     },
-    [closeAuthModal, loadLocalUserData]
+    [localToken, user, closeProfileModal, refreshPublicProfiles]
   );
 
-  const signUpWithPassword = useCallback(
-    async (
-      email: string,
-      password: string,
-      displayName?: string
-    ): Promise<{ error?: string; notice?: string }> => {
-      if (isSupabaseConfigured && supabase) {
-        const { data, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { display_name: displayName || email.split('@')[0] },
-          },
-        });
-        if (error) return { error: error.message };
-        if (!data.session) {
-          return {
-            notice: 'Check your email to confirm your account before signing in.',
-          };
-        }
-        closeAuthModal();
-        return {};
+  const requestMatureAccess = useCallback(
+    (book: Audiobook, onUnlocked: () => void) => {
+      if (!book.isMature || matureUnlocked) {
+        onUnlocked();
+        return;
+      }
+      setPendingMatureGate({ book, onUnlocked });
+    },
+    [matureUnlocked]
+  );
+
+  const closeMatureGate = useCallback(() => {
+    setPendingMatureGate(null);
+  }, []);
+
+  const unlockMatureContent = useCallback(
+    async (password: string): Promise<{ error?: string }> => {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (localToken) {
+        headers.Authorization = `Bearer ${localToken}`;
       }
 
-      const res = await fetch('/api/auth/signup', {
+      const res = await fetch('/api/profile/mature-unlock', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password, displayName }),
+        headers,
+        body: JSON.stringify({ password }),
       });
       const json = (await res.json()) as {
-        token?: string;
-        user?: UserProfile;
+        unlocked?: boolean;
+        hasMaturePassword?: boolean;
         error?: string;
       };
-      if (!res.ok || !json.token || !json.user) {
-        return { error: json.error || 'Unable to create account.' };
+
+      if (!res.ok || !json.unlocked) {
+        return { error: json.error || 'Incorrect password.' };
       }
-      setLocalToken(json.token);
-      setUser(json.user);
-      await loadLocalUserData(json.token);
-      closeAuthModal();
+
+      setMatureUnlocked(true);
+      if (json.hasMaturePassword) {
+        setUser((prev) => (prev ? { ...prev, hasMaturePassword: true } : prev));
+      }
+
+      const callback = pendingMatureGate?.onUnlocked;
+      setPendingMatureGate(null);
+      if (callback) {
+        callback();
+      }
       return {};
     },
-    [closeAuthModal, loadLocalUserData]
+    [localToken, pendingMatureGate]
   );
 
-  const signInWithMagicLink = useCallback(
-    async (email: string): Promise<{ error?: string; notice?: string }> => {
-      if (isSupabaseConfigured && supabase) {
-        const { error } = await supabase.auth.signInWithOtp({
-          email,
-          options: { emailRedirectTo: window.location.origin },
-        });
-        if (error) return { error: error.message };
-        return { notice: `Magic sign-in link sent to ${email}.` };
-      }
-
-      return {
-        error:
-          'Magic Link emails require your Supabase project keys in .env. Please use Email & Password in preview mode.',
-      };
-    },
-    []
-  );
+  const lockMatureContent = useCallback(() => {
+    setMatureUnlocked(false);
+  }, []);
 
   const signOut = useCallback(async () => {
     if (isSupabaseConfigured && supabase) {
@@ -291,6 +347,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     setSavedBooks([]);
     setProgressMap({});
+    setMatureUnlocked(false);
   }, []);
 
   const isBookSaved = useCallback(
@@ -301,7 +358,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const toggleSaveBook = useCallback(
     async (book: Audiobook) => {
       if (!user) {
-        openAuthModal(`Sign in to save "${book.title}" to your personal library.`);
+        openProfileModal(
+          `Create your reader profile to save "${book.title}" to your library.`
+        );
         return;
       }
 
@@ -309,7 +368,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (alreadySaved) {
         setSavedBooks((prev) => prev.filter((b) => b.bookId !== book.id));
-        if (isSupabaseConfigured && supabase) {
+        if (isSupabaseConfigured && supabase && user.authProvider === 'supabase') {
           await supabase
             .from('saved_books')
             .delete()
@@ -329,7 +388,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
         setSavedBooks((prev) => [newItem, ...prev.filter((b) => b.bookId !== book.id)]);
 
-        if (isSupabaseConfigured && supabase) {
+        if (isSupabaseConfigured && supabase && user.authProvider === 'supabase') {
           await supabase.from('saved_books').upsert(
             {
               user_id: user.id,
@@ -356,7 +415,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [user, savedBooks, localToken, openAuthModal]
+    [user, savedBooks, localToken, openProfileModal]
   );
 
   const upsertProgress = useCallback(
@@ -373,7 +432,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         [entry.bookId]: fullEntry,
       }));
 
-      if (isSupabaseConfigured && supabase) {
+      if (isSupabaseConfigured && supabase && user.authProvider === 'supabase') {
         await supabase.from('listening_progress').upsert(
           {
             user_id: user.id,
@@ -417,20 +476,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         isAuthLoading,
         isSupabaseMode: isSupabaseConfigured,
+        publicProfiles,
+        refreshPublicProfiles,
         savedBooks,
         progressMap,
         continueListening,
         isBookSaved,
         toggleSaveBook,
         upsertProgress,
-        signInWithPassword,
-        signUpWithPassword,
-        signInWithMagicLink,
+        saveProfile,
+        matureUnlocked,
+        pendingMatureGate,
+        requestMatureAccess,
+        closeMatureGate,
+        unlockMatureContent,
+        lockMatureContent,
         signOut,
-        authModalOpen,
-        authPromptReason,
-        openAuthModal,
-        closeAuthModal,
+        profileModalOpen,
+        profilePromptReason,
+        openProfileModal,
+        closeProfileModal,
       }}
     >
       {children}

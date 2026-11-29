@@ -1,20 +1,26 @@
 import {
   BookMarked,
   Compass,
+  Edit3,
+  Eye,
+  EyeOff,
   Loader2,
+  Lock,
   LogOut,
   Search,
+  Unlock,
   User,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { AuthModal } from './components/AuthModal';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookCard } from './components/BookCard';
 import { BookCarouselRail } from './components/BookCarouselRail';
 import { BookDetailDrawer } from './components/BookDetailDrawer';
 import { FullScreenPlayer } from './components/FullScreenPlayer';
 import { HeroBanner } from './components/HeroBanner';
+import { MatureGateModal } from './components/MatureGateModal';
 import { MiniPlayer } from './components/MiniPlayer';
+import { ProfileModal } from './components/ProfileModal';
 import { AudioPlayerProvider, useAudioPlayer } from './context/AudioPlayerContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { FULL_CATALOG } from './data/catalog';
@@ -22,7 +28,7 @@ import { filterBooksByCategory, searchAudiobooks } from './lib/catalog';
 import { formatDurationCompact } from './lib/format';
 import { Audiobook, GenreCategory } from './types/audiobook';
 
-type NavTab = 'discover' | 'browse' | 'library' | 'account';
+type NavTab = 'discover' | 'browse' | 'library' | 'profile';
 
 const CATEGORY_FILTERS: GenreCategory[] = [
   'All',
@@ -36,14 +42,18 @@ const CATEGORY_FILTERS: GenreCategory[] = [
 function StreamingAppShell() {
   const {
     user,
+    publicProfiles,
     savedBooks,
     progressMap,
     continueListening,
     isBookSaved,
     toggleSaveBook,
-    openAuthModal,
+    openProfileModal,
+    saveProfile,
+    matureUnlocked,
+    requestMatureAccess,
+    lockMatureContent,
     signOut,
-    isSupabaseMode,
   } = useAuth();
   const { activeBook, playBook } = useAudioPlayer();
 
@@ -53,6 +63,37 @@ function StreamingAppShell() {
   const [selectedCategory, setSelectedCategory] = useState<GenreCategory>('All');
   const [searchResults, setSearchResults] = useState<Audiobook[]>(FULL_CATALOG);
   const [isSearching, setIsSearching] = useState(false);
+  const [togglingVisibility, setTogglingVisibility] = useState(false);
+
+  const handleOpenBook = useCallback(
+    (book: Audiobook) => {
+      requestMatureAccess(book, () => setSelectedBook(book));
+    },
+    [requestMatureAccess]
+  );
+
+  const handlePlayBook = useCallback(
+    (book: Audiobook) => {
+      requestMatureAccess(book, () => playBook(book));
+    },
+    [requestMatureAccess, playBook]
+  );
+
+  const handleQuickToggleEmailVisibility = async () => {
+    if (!user || togglingVisibility) return;
+    setTogglingVisibility(true);
+    try {
+      await saveProfile({
+        displayName: user.displayName,
+        bio: user.bio,
+        email: user.email,
+        emailVisible: !user.emailVisible,
+        avatarUrl: user.avatarUrl,
+      });
+    } finally {
+      setTogglingVisibility(false);
+    }
+  };
 
   // Instant search across the Top 100+ static catalog, falling back to Archive.org only if unmatched
   useEffect(() => {
@@ -123,6 +164,11 @@ function StreamingAppShell() {
     [continueListening]
   );
 
+  const sampleMatureBook = useMemo(
+    () => FULL_CATALOG.find((b) => b.isMature) || FULL_CATALOG[0],
+    []
+  );
+
   const isFilteringDiscover =
     activeTab === 'discover' &&
     (searchQuery.trim().length > 0 || selectedCategory !== 'All');
@@ -155,7 +201,7 @@ function StreamingAppShell() {
                 { id: 'discover', label: 'Discover' },
                 { id: 'browse', label: 'Browse' },
                 { id: 'library', label: 'Library' },
-                { id: 'account', label: 'Account' },
+                { id: 'profile', label: 'Profile' },
               ] as const
             ).map((item) => (
               <button
@@ -177,19 +223,28 @@ function StreamingAppShell() {
             {user ? (
               <button
                 type="button"
-                onClick={() => setActiveTab('account')}
-                className="inline-flex min-h-[40px] max-w-[160px] items-center gap-2 rounded-xl bg-white/[0.07] px-3.5 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                onClick={() => setActiveTab('profile')}
+                className="inline-flex min-h-[40px] max-w-[170px] items-center gap-2 rounded-xl bg-white/[0.07] pr-3.5 pl-2 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
               >
-                <User className="h-3.5 w-3.5 shrink-0 text-[#E5A93C]" aria-hidden="true" />
+                {user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.displayName}
+                    className="h-6 w-6 shrink-0 rounded-full object-cover"
+                  />
+                ) : (
+                  <User className="h-4 w-4 shrink-0 text-[#E5A93C]" aria-hidden="true" />
+                )}
                 <span className="truncate">{user.displayName}</span>
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => openAuthModal()}
-                className="inline-flex min-h-[40px] items-center rounded-xl bg-[#E5A93C] px-4 text-xs font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
+                onClick={() => openProfileModal()}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#E5A93C] px-4 text-xs font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
               >
-                Sign In
+                <User className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Create Profile</span>
               </button>
             )}
           </div>
@@ -299,8 +354,8 @@ function StreamingAppShell() {
                         key={book.id}
                         book={book}
                         progress={progressMap[book.id]}
-                        onSelect={setSelectedBook}
-                        onQuickPlay={(b) => playBook(b)}
+                        onSelect={handleOpenBook}
+                        onQuickPlay={handlePlayBook}
                       />
                     ))}
                   </div>
@@ -308,25 +363,23 @@ function StreamingAppShell() {
               </section>
             ) : (
               <>
-                {/* Featured Hero */}
                 <HeroBanner
                   book={featuredBook}
                   progress={progressMap[featuredBook.id]}
                   isSaved={isBookSaved(featuredBook.id)}
-                  onListenNow={(b) => playBook(b)}
-                  onOpenDetails={setSelectedBook}
+                  onListenNow={handlePlayBook}
+                  onOpenDetails={handleOpenBook}
                   onToggleSave={toggleSaveBook}
                 />
 
-                {/* Continue Listening (shown when signed in with active progress) */}
                 {user && continueBooks.length > 0 && (
                   <BookCarouselRail
                     title="Continue Listening"
                     subtitle="Pick up right where you paused"
                     books={continueBooks}
                     progressMap={progressMap}
-                    onSelectBook={setSelectedBook}
-                    onQuickPlay={(b) => playBook(b)}
+                    onSelectBook={handleOpenBook}
+                    onQuickPlay={handlePlayBook}
                   />
                 )}
 
@@ -335,8 +388,8 @@ function StreamingAppShell() {
                   subtitle="Essential unabridged literature in the public domain"
                   books={popularClassics}
                   progressMap={progressMap}
-                  onSelectBook={setSelectedBook}
-                  onQuickPlay={(b) => playBook(b)}
+                  onSelectBook={handleOpenBook}
+                  onQuickPlay={handlePlayBook}
                 />
 
                 <BookCarouselRail
@@ -344,8 +397,8 @@ function StreamingAppShell() {
                   subtitle="Focused essays, novellas, and afternoon editions"
                   books={shortListens}
                   progressMap={progressMap}
-                  onSelectBook={setSelectedBook}
-                  onQuickPlay={(b) => playBook(b)}
+                  onSelectBook={handleOpenBook}
+                  onQuickPlay={handlePlayBook}
                 />
 
                 <BookCarouselRail
@@ -353,8 +406,8 @@ function StreamingAppShell() {
                   subtitle="Atmospheric tales for late-night listening"
                   books={mysteryGothic}
                   progressMap={progressMap}
-                  onSelectBook={setSelectedBook}
-                  onQuickPlay={(b) => playBook(b)}
+                  onSelectBook={handleOpenBook}
+                  onQuickPlay={handlePlayBook}
                 />
 
                 <BookCarouselRail
@@ -362,8 +415,8 @@ function StreamingAppShell() {
                   subtitle="Speculative journeys and timeless adventures"
                   books={sciFiFantasy}
                   progressMap={progressMap}
-                  onSelectBook={setSelectedBook}
-                  onQuickPlay={(b) => playBook(b)}
+                  onSelectBook={handleOpenBook}
+                  onQuickPlay={handlePlayBook}
                 />
               </>
             )}
@@ -468,8 +521,8 @@ function StreamingAppShell() {
                     key={book.id}
                     book={book}
                     progress={progressMap[book.id]}
-                    onSelect={setSelectedBook}
-                    onQuickPlay={(b) => playBook(b)}
+                    onSelect={handleOpenBook}
+                    onQuickPlay={handlePlayBook}
                   />
                 ))}
               </div>
@@ -496,20 +549,22 @@ function StreamingAppShell() {
                   aria-hidden="true"
                 />
                 <h2 className="font-display mt-4 text-xl font-semibold text-[#F4F1EA]">
-                  Save books & sync timestamps
+                  Save books & track progress
                 </h2>
                 <p className="mx-auto mt-2 max-w-md text-sm text-[#9BA1AE]">
-                  You can browse and stream any audiobook as a guest. Sign in to
-                  bookmark titles and pick up where you left off across sessions.
+                  Set up a quick reader profile—no password required—to bookmark
+                  titles and pick up right where you paused.
                 </p>
                 <button
                   type="button"
                   onClick={() =>
-                    openAuthModal('Sign in to access your saved library and listening history.')
+                    openProfileModal(
+                      'Create your reader profile to save books and sync timestamps.'
+                    )
                   }
                   className="mt-6 inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-6 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854]"
                 >
-                  Sign In or Create Account
+                  Create Profile
                 </button>
               </div>
             ) : (
@@ -519,8 +574,8 @@ function StreamingAppShell() {
                     title="In Progress"
                     books={continueBooks}
                     progressMap={progressMap}
-                    onSelectBook={setSelectedBook}
-                    onQuickPlay={(b) => playBook(b)}
+                    onSelectBook={handleOpenBook}
+                    onQuickPlay={handlePlayBook}
                   />
                 )}
 
@@ -552,8 +607,8 @@ function StreamingAppShell() {
                           key={item.bookId}
                           book={item.bookSnapshot}
                           progress={progressMap[item.bookId]}
-                          onSelect={setSelectedBook}
-                          onQuickPlay={(b) => playBook(b)}
+                          onSelect={handleOpenBook}
+                          onQuickPlay={handlePlayBook}
                         />
                       ))}
                     </div>
@@ -564,74 +619,253 @@ function StreamingAppShell() {
           </div>
         )}
 
-        {/* ACCOUNT VIEW */}
-        {activeTab === 'account' && (
+        {/* PROFILE VIEW */}
+        {activeTab === 'profile' && (
           <div className="mx-auto max-w-2xl space-y-6">
             <div>
               <h1 className="font-display text-2xl font-semibold text-[#F4F1EA] sm:text-3xl">
-                Account & Sync
+                Reader Profile
               </h1>
               <p className="mt-1 text-sm text-[#9BA1AE]">
-                Manage your reader profile and listening preferences.
+                Customize your photo, bio, email visibility, and optional mature-book lock.
               </p>
             </div>
 
             {user ? (
-              <div className="rounded-2xl bg-[#13161D] p-6 ring-1 ring-white/[0.08]">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <p className="text-xs font-medium text-[#E5A93C]">
-                      {isSupabaseMode
-                        ? 'Supabase Cloud Account'
-                        : 'Local Prototype Account'}
-                    </p>
-                    <h2 className="font-display mt-1 text-xl font-semibold text-[#F4F1EA]">
-                      {user.displayName}
-                    </h2>
-                    <p className="text-sm text-[#9BA1AE]">{user.email}</p>
+              <>
+                <div className="rounded-2xl bg-[#13161D] p-6 ring-1 ring-white/[0.08]">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="flex items-center gap-4">
+                      <div className="h-16 w-16 shrink-0 overflow-hidden rounded-full bg-[#0B0D11] ring-2 ring-white/15">
+                        {user.avatarUrl ? (
+                          <img
+                            src={user.avatarUrl}
+                            alt={user.displayName}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-[#7A818F]">
+                            <User className="h-7 w-7" aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <h2 className="font-display text-xl font-semibold text-[#F4F1EA]">
+                          {user.displayName}
+                        </h2>
+                        {user.email ? (
+                          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#9BA1AE]">
+                            <span>{user.email}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 text-[#C2C7D0]">
+                              {user.emailVisible ? (
+                                <>
+                                  <Eye className="h-3.5 w-3.5 text-[#E5A93C]" aria-hidden="true" />
+                                  <span>Visible to others</span>
+                                </>
+                              ) : (
+                                <>
+                                  <EyeOff className="h-3.5 w-3.5 text-[#8C93A1]" aria-hidden="true" />
+                                  <span>Invisible to others</span>
+                                </>
+                              )}
+                            </span>
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 text-xs text-[#7A818F]">
+                            No email added
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openProfileModal()}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/[0.08] px-3.5 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.14]"
+                      >
+                        <Edit3 className="h-3.5 w-3.5 text-[#E5A93C]" aria-hidden="true" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={signOut}
+                        aria-label="Clear active profile session"
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/[0.05] px-3.5 text-xs font-medium text-[#9BA1AE] ring-1 ring-white/[0.08] transition-colors hover:bg-white/[0.1] hover:text-white"
+                      >
+                        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Reset</span>
+                      </button>
+                    </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={signOut}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white/[0.07] px-4 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.12]"
-                  >
-                    <LogOut className="h-4 w-4" aria-hidden="true" />
-                    <span>Sign Out</span>
-                  </button>
+                  {user.bio ? (
+                    <p className="mt-4 text-sm leading-relaxed text-[#C2C7D0]">
+                      {user.bio}
+                    </p>
+                  ) : (
+                    <p className="mt-4 text-xs text-[#7A818F]">
+                      No bio written yet. Tap Edit to add a short introduction.
+                    </p>
+                  )}
+
+                  {/* Quick Email Visibility Toggle */}
+                  {user.email && (
+                    <div className="mt-5 flex items-center justify-between gap-4 border-t border-white/[0.08] pt-4">
+                      <div>
+                        <p className="text-xs font-medium text-[#F4F1EA]">
+                          Email Visibility
+                        </p>
+                        <p className="text-[11px] text-[#8C93A1]">
+                          {user.emailVisible
+                            ? 'Other readers can see your email on your public card.'
+                            : 'Your email is hidden from other readers.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={user.emailVisible}
+                        disabled={togglingVisibility}
+                        onClick={handleQuickToggleEmailVisibility}
+                        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                          user.emailVisible ? 'bg-[#E5A93C]' : 'bg-white/15'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-5 w-5 transform rounded-full bg-[#0B0D11] transition-transform ${
+                            user.emailVisible ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Stats & Mature Access */}
+                  <div className="mt-5 grid grid-cols-2 gap-4 border-t border-white/[0.08] pt-5">
+                    <div>
+                      <p className="text-xs text-[#8C93A1]">Saved Books</p>
+                      <p className="font-mono-tabular mt-1 text-2xl font-semibold text-[#F4F1EA]">
+                        {savedBooks.length}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#8C93A1]">Books In Progress</p>
+                      <p className="font-mono-tabular mt-1 text-2xl font-semibold text-[#F4F1EA]">
+                        {continueListening.length}
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="mt-6 grid grid-cols-2 gap-4 border-t border-white/[0.08] pt-5">
-                  <div>
-                    <p className="text-xs text-[#8C93A1]">Saved Books</p>
-                    <p className="font-mono-tabular mt-1 text-2xl font-semibold text-[#F4F1EA]">
-                      {savedBooks.length}
+                {/* Mature Content Protection Card */}
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-[#13161D] p-5 ring-1 ring-white/[0.08]">
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-center gap-2 text-sm font-semibold text-[#F4F1EA]">
+                      {matureUnlocked ? (
+                        <Unlock className="h-4 w-4 text-[#E5A93C]" aria-hidden="true" />
+                      ) : (
+                        <Lock className="h-4 w-4 text-[#9BA1AE]" aria-hidden="true" />
+                      )}
+                      <span>
+                        Mature Books:{' '}
+                        {matureUnlocked ? 'Unlocked for Session' : 'Password Protected'}
+                      </span>
+                    </p>
+                    <p className="mt-1 text-xs text-[#8C93A1]">
+                      A password is optional for your profile and only requested when opening
+                      titles of a more mature nature.
                     </p>
                   </div>
-                  <div>
-                    <p className="text-xs text-[#8C93A1]">Books In Progress</p>
-                    <p className="font-mono-tabular mt-1 text-2xl font-semibold text-[#F4F1EA]">
-                      {continueListening.length}
-                    </p>
-                  </div>
+
+                  {matureUnlocked ? (
+                    <button
+                      type="button"
+                      onClick={lockMatureContent}
+                      className="min-h-[40px] rounded-xl bg-white/[0.07] px-4 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 hover:bg-white/[0.12]"
+                    >
+                      Lock Mature Titles
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => requestMatureAccess(sampleMatureBook, () => {})}
+                      className="min-h-[40px] rounded-xl bg-[#E5A93C] px-4 text-xs font-semibold text-[#0B0D11] hover:bg-[#EEB854]"
+                    >
+                      Unlock Mature Titles
+                    </button>
+                  )}
                 </div>
-              </div>
+              </>
             ) : (
               <div className="rounded-2xl bg-[#13161D] p-6 ring-1 ring-white/[0.08]">
                 <h2 className="font-display text-lg font-semibold text-[#F4F1EA]">
-                  Guest Listener
+                  Set Up Your Profile
                 </h2>
                 <p className="mt-1.5 text-sm text-[#9BA1AE]">
-                  Sign in with email and password or a Supabase magic link to keep your
-                  saved library and playback timestamps synced.
+                  Add a profile picture, write a short bio, and choose whether your
+                  email is visible or invisible to others. No password is needed unless
+                  you want to unlock mature titles.
                 </p>
                 <button
                   type="button"
-                  onClick={() => openAuthModal()}
+                  onClick={() => openProfileModal()}
                   className="mt-5 inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-5 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854]"
                 >
-                  Sign In
+                  Create Profile
                 </button>
+              </div>
+            )}
+
+            {/* Community Reader Cards (Demonstrates server-enforced email visibility) */}
+            {publicProfiles.length > 0 && (
+              <div className="space-y-3 rounded-2xl bg-[#13161D] p-6 ring-1 ring-white/[0.08]">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#F4F1EA]">
+                    Public Reader Cards
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#8C93A1]">
+                    Preview of how profiles appear to others—emails marked invisible are
+                    excluded automatically.
+                  </p>
+                </div>
+
+                <div className="divide-y divide-white/[0.06]">
+                  {publicProfiles.map((pub) => (
+                    <div key={pub.id} className="flex items-start gap-3 py-3 first:pt-1 last:pb-0">
+                      <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-[#0B0D11] ring-1 ring-white/10">
+                        {pub.avatarUrl ? (
+                          <img
+                            src={pub.avatarUrl}
+                            alt={pub.displayName}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-[#6D7482]">
+                            <User className="h-4 w-4" aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                          <span className="font-semibold text-[#F4F1EA]">
+                            {pub.displayName}
+                          </span>
+                          {pub.email ? (
+                            <span className="text-[#E5A93C]">{pub.email}</span>
+                          ) : (
+                            <span className="text-[#6D7482]">Email hidden</span>
+                          )}
+                        </div>
+                        {pub.bio && (
+                          <p className="mt-1 text-xs text-[#9BA1AE]">{pub.bio}</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -664,7 +898,7 @@ function StreamingAppShell() {
               { id: 'discover', label: 'Discover', icon: Compass },
               { id: 'browse', label: 'Browse', icon: Search },
               { id: 'library', label: 'Library', icon: BookMarked },
-              { id: 'account', label: 'Account', icon: User },
+              { id: 'profile', label: 'Profile', icon: User },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -695,7 +929,8 @@ function StreamingAppShell() {
         book={selectedBook}
         onClose={() => setSelectedBook(null)}
       />
-      <AuthModal />
+      <ProfileModal />
+      <MatureGateModal />
     </div>
   );
 }

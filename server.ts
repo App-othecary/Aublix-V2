@@ -15,7 +15,10 @@ const TOKEN_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toStri
 interface StoredUser {
   id: string;
   email: string;
+  emailVisible: boolean;
   displayName: string;
+  bio: string;
+  avatarUrl: string;
   passwordHash: string;
   salt: string;
   createdAt: string;
@@ -87,6 +90,7 @@ function hashPassword(password: string, salt?: string): { hash: string; salt: st
 }
 
 function verifyPassword(password: string, storedHash: string, salt: string): boolean {
+  if (!storedHash || !salt) return false;
   const { hash } = hashPassword(password, salt);
   const a = Buffer.from(hash, 'hex');
   const b = Buffer.from(storedHash, 'hex');
@@ -94,18 +98,18 @@ function verifyPassword(password: string, storedHash: string, salt: string): boo
   return crypto.timingSafeEqual(a, b);
 }
 
-function signToken(payload: { sub: string; email: string; displayName: string }): string {
+function signToken(payload: { sub: string }): string {
   const data = Buffer.from(
     JSON.stringify({
       ...payload,
-      exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
+      exp: Date.now() + 1000 * 60 * 60 * 24 * 14,
     })
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(data).digest('base64url');
   return `${data}.${sig}`;
 }
 
-function verifyToken(token: string): { sub: string; email: string; displayName: string } | null {
+function verifyToken(token: string): { sub: string } | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [data, sig] = parts;
@@ -116,25 +120,66 @@ function verifyToken(token: string): { sub: string; email: string; displayName: 
   try {
     const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as {
       sub?: string;
-      email?: string;
-      displayName?: string;
       exp?: number;
     };
-    if (!parsed.sub || !parsed.email || !parsed.exp || parsed.exp < Date.now()) {
+    if (!parsed.sub || !parsed.exp || parsed.exp < Date.now()) {
       return null;
     }
-    return {
-      sub: parsed.sub,
-      email: parsed.email,
-      displayName: parsed.displayName || parsed.email.split('@')[0],
-    };
+    return { sub: parsed.sub };
   } catch {
     return null;
   }
 }
 
+function sanitizeAvatarUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  // Allow only compact raster image data URLs (never SVG or javascript:)
+  if (
+    /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed) &&
+    trimmed.length <= 450_000
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
+function toClientProfile(u: StoredUser) {
+  return {
+    id: u.id,
+    email: u.email || '',
+    emailVisible: Boolean(u.emailVisible),
+    displayName: u.displayName || 'Reader',
+    bio: u.bio || '',
+    avatarUrl: u.avatarUrl || '',
+    hasMaturePassword: Boolean(u.passwordHash),
+    authProvider: 'local' as const,
+  };
+}
+
+function toPublicProfile(u: StoredUser) {
+  const visible = Boolean(u.emailVisible);
+  return {
+    id: u.id,
+    displayName: u.displayName || 'Reader',
+    bio: u.bio || '',
+    avatarUrl: u.avatarUrl || '',
+    email: visible && u.email ? u.email : null,
+    emailVisible: visible,
+  };
+}
+
 interface AuthedRequest extends express.Request {
-  authUser?: { id: string; email: string; displayName: string };
+  authUserId?: string;
+}
+
+function extractBearerUserId(req: express.Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const token = header.slice('Bearer '.length).trim();
+  const claims = verifyToken(token);
+  return claims?.sub || null;
 }
 
 function requireAuth(
@@ -142,26 +187,16 @@ function requireAuth(
   res: express.Response,
   next: express.NextFunction
 ): void {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required' });
+  const userId = extractBearerUserId(req);
+  if (!userId) {
+    res.status(401).json({ error: 'Profile session required.' });
     return;
   }
-  const token = header.slice('Bearer '.length).trim();
-  const claims = verifyToken(token);
-  if (!claims) {
-    res.status(401).json({ error: 'Invalid or expired session' });
-    return;
-  }
-  req.authUser = {
-    id: claims.sub,
-    email: claims.email,
-    displayName: claims.displayName,
-  };
+  req.authUserId = userId;
   next();
 }
 
-// Simple in-memory cache for Internet Archive queries
+// In-memory cache for Internet Archive queries
 const archiveCache = new Map<string, { expiresAt: number; data: unknown }>();
 const CACHE_TTL_MS = 1000 * 60 * 15;
 
@@ -338,8 +373,8 @@ async function startServer() {
               synopsis:
                 cleanText(doc.description).slice(0, 320) ||
                 'Free public-domain audiobook recording from the LibriVox and Internet Archive collection.',
-              coverUrl: `https://archive.org/services/img/${encodeURIComponent(id)}`,
-              coverAccent: '#8B6F3E',
+              coverUrl: '',
+              coverAccent: '#6E2B2E',
               totalDurationSeconds,
               chapters,
               source: 'librivox',
@@ -373,96 +408,149 @@ async function startServer() {
     }
   });
 
-  // Local Prototype Auth Routes (used automatically when Supabase env vars are unset)
-  app.post('/api/auth/signup', (req, res) => {
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  // -------------------------------------------------------------------------
+  // PROFILE ENDPOINTS (No mandatory password; optional password for mature titles)
+  // -------------------------------------------------------------------------
+  app.post('/api/profile', (req, res) => {
+    const body = req.body || {};
     const displayName =
-      typeof req.body?.displayName === 'string' && req.body.displayName.trim()
-        ? req.body.displayName.trim().slice(0, 60)
-        : email.split('@')[0];
+      typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 60) : '';
+    const bio = typeof body.bio === 'string' ? body.bio.trim().slice(0, 280) : '';
+    const email =
+      typeof body.email === 'string' ? body.email.trim().toLowerCase().slice(0, 160) : '';
+    const emailVisible = Boolean(body.emailVisible);
+    const avatarUrl = sanitizeAvatarUrl(body.avatarUrl);
+    const maturePassword =
+      typeof body.maturePassword === 'string' ? body.maturePassword : undefined;
+    const clearMaturePassword = Boolean(body.clearMaturePassword);
 
-    if (!email || !email.includes('@') || email.length > 160) {
-      res.status(400).json({ error: 'Please enter a valid email address.' });
+    if (!displayName) {
+      res.status(400).json({ error: 'Please enter a display name for your profile.' });
       return;
     }
-    if (password.length < 6 || password.length > 128) {
-      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    if (email && !email.includes('@')) {
+      res.status(400).json({ error: 'Please enter a valid email address or leave it blank.' });
+      return;
+    }
+    if (maturePassword !== undefined && maturePassword.length > 0 && maturePassword.length < 4) {
+      res.status(400).json({ error: 'Optional mature-content password must be at least 4 characters.' });
       return;
     }
 
     const store = ensureStore();
-    if (store.users.some((u) => u.email === email)) {
-      res.status(409).json({ error: 'An account with this email already exists.' });
+    const existingUserId = extractBearerUserId(req);
+    let user = existingUserId
+      ? store.users.find((u) => u.id === existingUserId)
+      : undefined;
+
+    if (user) {
+      user.displayName = displayName;
+      user.bio = bio;
+      user.email = email;
+      user.emailVisible = emailVisible;
+      if (body.avatarUrl !== undefined) {
+        user.avatarUrl = avatarUrl;
+      }
+      if (clearMaturePassword) {
+        user.passwordHash = '';
+        user.salt = '';
+      } else if (maturePassword && maturePassword.length >= 4) {
+        const { hash, salt } = hashPassword(maturePassword);
+        user.passwordHash = hash;
+        user.salt = salt;
+      }
+      saveStore(store);
+
+      const token = signToken({ sub: user.id });
+      res.json({ token, profile: toClientProfile(user) });
       return;
     }
 
-    const { hash, salt } = hashPassword(password);
-    const user: StoredUser = {
+    // Create a brand-new profile immediately without requiring a password
+    let passwordHash = '';
+    let salt = '';
+    if (maturePassword && maturePassword.length >= 4) {
+      const hashed = hashPassword(maturePassword);
+      passwordHash = hashed.hash;
+      salt = hashed.salt;
+    }
+
+    const newUser: StoredUser = {
       id: crypto.randomUUID(),
       email,
+      emailVisible,
       displayName,
-      passwordHash: hash,
+      bio,
+      avatarUrl,
+      passwordHash,
       salt,
       createdAt: new Date().toISOString(),
     };
-    store.users.push(user);
+    store.users.push(newUser);
     saveStore(store);
 
-    const token = signToken({ sub: user.id, email: user.email, displayName: user.displayName });
-    res.json({
-      token,
-      user: {
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
-        authProvider: 'local',
-      },
-    });
+    const token = signToken({ sub: newUser.id });
+    res.json({ token, profile: toClientProfile(newUser) });
   });
 
-  app.post('/api/auth/login', (req, res) => {
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
-
-    if (!email || !password) {
-      res.status(400).json({ error: 'Email and password are required.' });
-      return;
-    }
-
+  app.get('/api/profile/me', requireAuth, (req: AuthedRequest, res) => {
     const store = ensureStore();
-    const user = store.users.find((u) => u.email === email);
-    if (!user || !verifyPassword(password, user.passwordHash, user.salt)) {
-      res.status(401).json({ error: 'Invalid email or password.' });
+    const user = store.users.find((u) => u.id === req.authUserId);
+    if (!user) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+    res.json({ profile: toClientProfile(user) });
+  });
+
+  // Public community profiles (strictly omits email when emailVisible is false)
+  app.get('/api/profiles/public', (_req, res) => {
+    const store = ensureStore();
+    const profiles = store.users.slice(-12).reverse().map(toPublicProfile);
+    res.json({ profiles });
+  });
+
+  // Verify or optionally set a password to unlock mature-nature audiobooks
+  app.post('/api/profile/mature-unlock', (req, res) => {
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (password.length < 4 || password.length > 128) {
+      res.status(400).json({ error: 'Please enter a password of at least 4 characters.' });
       return;
     }
 
-    const token = signToken({ sub: user.id, email: user.email, displayName: user.displayName });
-    res.json({
-      token,
-      user: {
-        id: user.id,
-        email: user.email,
-        displayName: user.displayName,
-        authProvider: 'local',
-      },
-    });
-  });
+    const userId = extractBearerUserId(req);
+    const store = ensureStore();
+    const user = userId ? store.users.find((u) => u.id === userId) : undefined;
 
-  app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
-    res.json({
-      user: {
-        ...req.authUser,
-        authProvider: 'local',
-      },
-    });
+    if (!user) {
+      // Guest listener unlocking mature books for the current session after setting a passcode
+      res.json({ unlocked: true, hasMaturePassword: false });
+      return;
+    }
+
+    if (!user.passwordHash) {
+      // First time setting an optional mature-content password on this profile
+      const { hash, salt } = hashPassword(password);
+      user.passwordHash = hash;
+      user.salt = salt;
+      saveStore(store);
+      res.json({ unlocked: true, hasMaturePassword: true });
+      return;
+    }
+
+    if (!verifyPassword(password, user.passwordHash, user.salt)) {
+      res.status(401).json({ error: 'Incorrect password for mature titles.' });
+      return;
+    }
+
+    res.json({ unlocked: true, hasMaturePassword: true });
   });
 
   // Saved Library CRUD
   app.get('/api/library', requireAuth, (req: AuthedRequest, res) => {
     const store = ensureStore();
     const items = store.savedBooks
-      .filter((item) => item.userId === req.authUser!.id)
+      .filter((item) => item.userId === req.authUserId)
       .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
     res.json({ savedBooks: items });
   });
@@ -477,10 +565,10 @@ async function startServer() {
 
     const store = ensureStore();
     const existingIdx = store.savedBooks.findIndex(
-      (b) => b.userId === req.authUser!.id && b.bookId === bookId
+      (b) => b.userId === req.authUserId && b.bookId === bookId
     );
     const entry: StoredSavedBook = {
-      userId: req.authUser!.id,
+      userId: req.authUserId!,
       bookId,
       savedAt: new Date().toISOString(),
       bookSnapshot,
@@ -498,7 +586,7 @@ async function startServer() {
     const bookId = req.params.bookId;
     const store = ensureStore();
     store.savedBooks = store.savedBooks.filter(
-      (b) => !(b.userId === req.authUser!.id && b.bookId === bookId)
+      (b) => !(b.userId === req.authUserId && b.bookId === bookId)
     );
     saveStore(store);
     res.json({ ok: true });
@@ -508,7 +596,7 @@ async function startServer() {
   app.get('/api/progress', requireAuth, (req: AuthedRequest, res) => {
     const store = ensureStore();
     const items = store.progress
-      .filter((p) => p.userId === req.authUser!.id)
+      .filter((p) => p.userId === req.authUserId)
       .sort((a, b) => b.lastListenedAt.localeCompare(a.lastListenedAt));
     res.json({ progress: items });
   });
@@ -522,7 +610,7 @@ async function startServer() {
     }
 
     const entry: StoredProgress = {
-      userId: req.authUser!.id,
+      userId: req.authUserId!,
       bookId,
       chapterIndex: Math.max(0, Math.floor(Number(body.chapterIndex) || 0)),
       chapterTitle: typeof body.chapterTitle === 'string' ? body.chapterTitle.slice(0, 200) : '',
@@ -538,7 +626,7 @@ async function startServer() {
 
     const store = ensureStore();
     const idx = store.progress.findIndex(
-      (p) => p.userId === req.authUser!.id && p.bookId === bookId
+      (p) => p.userId === req.authUserId && p.bookId === bookId
     );
     if (idx >= 0) {
       store.progress[idx] = entry;

@@ -133,6 +133,29 @@ for (const entry of top100Entries) {
   });
 }
 
+const MATURE_TITLES_BY_ID: Record<string, string> = {
+  dracula_librivox: 'Gothic horror, blood violence, and dark supernatural themes',
+  frankenstein_shelley: 'Macabre themes, body horror, and tragic violence',
+  'the-yellow-wallpaper_202407': 'Intense psychological distress and confinement',
+  heart_of_darkness: 'Dark psychological themes and colonial brutality',
+  '12_creepytales_1206_librivox': 'Macabre tales, murder, and psychological horror',
+  ghost_stories_001_librivox: 'Supernatural terror and unsettling ghost stories',
+  '1891_collection_bt_librivox': 'Late Victorian gothic and mature crime themes',
+  wuthering_heights_rg_librivox: 'Intense emotional cruelty and dark obsessions',
+  war_worlds_solo_librivox: 'Grim invasion destruction and survival peril',
+  invisible_man_librivox: 'Violent descent and psychological terror',
+};
+
+function attachMatureFlag(book: Audiobook): Audiobook {
+  const reason = MATURE_TITLES_BY_ID[book.id];
+  if (!reason) return book;
+  return {
+    ...book,
+    isMature: true,
+    matureReason: reason,
+  };
+}
+
 additionalTopBooks.sort((a, b) => {
   const aHas = a.coverUrl ? 0 : 1;
   const bHas = b.coverUrl ? 0 : 1;
@@ -142,4 +165,4 @@ additionalTopBooks.sort((a, b) => {
 export const FULL_CATALOG: Audiobook[] = [
   ...curatedEnriched,
   ...additionalTopBooks,
-];
+].map(attachMatureFlag);

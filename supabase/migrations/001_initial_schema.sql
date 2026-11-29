@@ -11,10 +11,13 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 -- Extends Supabase auth.users with display preferences
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.profiles (
-  id UUID PRIMARY KEY REFERENCES (select auth.users(id)) ON DELETE CASCADE,
-  email TEXT NOT NULL,
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  email TEXT NOT NULL DEFAULT '',
+  email_visible BOOLEAN NOT NULL DEFAULT FALSE,
   display_name TEXT,
+  bio TEXT DEFAULT '',
   avatar_url TEXT,
+  has_mature_password BOOLEAN NOT NULL DEFAULT FALSE,
   preferred_speed NUMERIC(3,2) NOT NULL DEFAULT 1.00,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -60,7 +63,7 @@ CREATE TRIGGER on_auth_user_created
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.saved_books (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  user_id UUID NOT NULL REFERENCES (select auth.users(id)) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   book_id TEXT NOT NULL,
   title TEXT NOT NULL,
   author TEXT NOT NULL,
@@ -93,7 +96,7 @@ CREATE POLICY "Users can remove books from their own library"
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.listening_progress (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  user_id UUID NOT NULL REFERENCES (select auth.users(id)) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   book_id TEXT NOT NULL,
   chapter_index INTEGER NOT NULL DEFAULT 0,
   chapter_title TEXT,

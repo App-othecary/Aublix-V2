@@ -31,6 +31,8 @@ export interface Audiobook {
   featured?: boolean;
   source: 'curated' | 'librivox';
   chaptersPrebaked?: boolean;
+  isMature?: boolean;
+  matureReason?: string;
 }
 
 export interface ListeningProgress {
@@ -56,8 +58,21 @@ export interface SavedBook {
 export interface UserProfile {
   id: string;
   email: string;
+  emailVisible: boolean;
   displayName: string;
+  bio: string;
+  avatarUrl: string;
+  hasMaturePassword: boolean;
   authProvider: 'supabase' | 'local';
+}
+
+export interface PublicProfilePreview {
+  id: string;
+  displayName: string;
+  bio: string;
+  avatarUrl: string;
+  email: string | null;
+  emailVisible: boolean;
 }
 
 export type PlaybackSpeed = 1 | 1.25 | 1.5 | 2;

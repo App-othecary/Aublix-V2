@@ -2,6 +2,7 @@ import {
   Bookmark,
   Check,
   Loader2,
+  Lock,
   Pause,
   Play,
   Volume2,
@@ -22,7 +23,13 @@ interface BookDetailDrawerProps {
 }
 
 export function BookDetailDrawer({ book, onClose }: BookDetailDrawerProps) {
-  const { isBookSaved, toggleSaveBook, progressMap } = useAuth();
+  const {
+    isBookSaved,
+    toggleSaveBook,
+    progressMap,
+    matureUnlocked,
+    requestMatureAccess,
+  } = useAuth();
   const {
     activeBook,
     currentChapterIndex,
@@ -84,23 +91,38 @@ export function BookDetailDrawer({ book, onClose }: BookDetailDrawerProps) {
   const isCurrentBook = activeBook?.id === book.id;
 
   const handlePrimaryPlay = () => {
-    if (isCurrentBook) {
-      if (!isPlaying) {
-        togglePlayPause();
-        openFullPlayer();
-        onClose();
+    const triggerPlay = () => {
+      if (isCurrentBook) {
+        if (!isPlaying) {
+          togglePlayPause();
+          openFullPlayer();
+          onClose();
+        } else {
+          togglePlayPause();
+        }
       } else {
-        togglePlayPause();
+        playBook(enrichedBook);
+        onClose();
       }
-    } else {
-      playBook(enrichedBook);
-      onClose();
+    };
+
+    if (enrichedBook.isMature && !matureUnlocked && !(isCurrentBook && isPlaying)) {
+      requestMatureAccess(enrichedBook, triggerPlay);
+      return;
     }
+    triggerPlay();
   };
 
   const handlePlayChapter = (index: number) => {
-    playBook(enrichedBook, index, 0);
-    onClose();
+    const triggerChapter = () => {
+      playBook(enrichedBook, index, 0);
+      onClose();
+    };
+    if (enrichedBook.isMature && !matureUnlocked) {
+      requestMatureAccess(enrichedBook, triggerChapter);
+      return;
+    }
+    triggerChapter();
   };
 
   return (
@@ -178,7 +200,22 @@ export function BookDetailDrawer({ book, onClose }: BookDetailDrawerProps) {
                   <span className="font-mono-tabular">
                     {formatDurationCompact(enrichedBook.totalDurationSeconds)}
                   </span>
+                  {enrichedBook.isMature && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1 font-medium text-[#E5A93C]">
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        <span>Mature</span>
+                      </span>
+                    </>
+                  )}
                 </div>
+
+                {enrichedBook.isMature && (
+                  <p className="mt-2.5 text-xs text-[#9BA1AE]">
+                    Mature themes: {enrichedBook.matureReason || 'Password protected for mature listening.'}
+                  </p>
+                )}
 
                 <div className="mt-5 flex w-full flex-wrap items-center gap-3 sm:w-auto">
                   <button
