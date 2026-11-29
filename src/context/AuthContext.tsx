@@ -51,6 +51,7 @@ interface AuthContextValue {
   user: UserProfile | null;
   isAuthLoading: boolean;
   isSupabaseMode: boolean;
+  supabaseConfigIssue: string | null;
   needsProfileOnboarding: boolean;
   dismissProfileOnboarding: () => void;
   publicProfiles: PublicProfilePreview[];
@@ -105,6 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [supabaseClient, setSupabaseClient] = useState<SupabaseClient | null>(
     initialSupabaseClient
   );
+  const [supabaseConfigIssue, setSupabaseConfigIssue] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [localToken, setLocalToken] = useState<string | null>(null);
   const [usingBrowserFallback, setUsingBrowserFallback] = useState(false);
@@ -271,8 +273,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let unsubscribe: (() => void) | null = null;
 
     async function init() {
-      const client = await resolveSupabaseClient();
+      const { client, configIssue } = await resolveSupabaseClient();
       if (!active) return;
+      setSupabaseConfigIssue(configIssue || null);
 
       if (!client) {
         setSupabaseClient(null);
@@ -288,19 +291,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (session?.user) {
         const email = session.user.email || '';
-        setUser({
-          id: session.user.id,
-          email,
-          emailVisible: false,
-          displayName:
-            (session.user.user_metadata?.display_name as string) ||
-            (email ? email.split('@')[0] : 'Reader'),
-          bio: '',
-          avatarUrl: '',
-          hasMaturePassword: false,
-          profileCompleted: false,
-          authProvider: 'supabase',
-        });
+        setUser((prev) =>
+          prev?.id === session.user.id
+            ? prev
+            : {
+                id: session.user.id,
+                email,
+                emailVisible: false,
+                displayName:
+                  (session.user.user_metadata?.display_name as string) ||
+                  (email ? email.split('@')[0] : 'Reader'),
+                bio: '',
+                avatarUrl: '',
+                hasMaturePassword: false,
+                profileCompleted: false,
+                authProvider: 'supabase',
+              }
+        );
         await loadSupabaseUserData(client, session.user.id);
       }
       setIsAuthLoading(false);
@@ -308,19 +315,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const { data: sub } = client.auth.onAuthStateChange((_event, nextSession) => {
         if (nextSession?.user) {
           const email = nextSession.user.email || '';
-          setUser({
-            id: nextSession.user.id,
-            email,
-            emailVisible: false,
-            displayName:
-              (nextSession.user.user_metadata?.display_name as string) ||
-              (email ? email.split('@')[0] : 'Reader'),
-            bio: '',
-            avatarUrl: '',
-            hasMaturePassword: false,
-            profileCompleted: false,
-            authProvider: 'supabase',
-          });
+          setUser((prev) =>
+            prev?.id === nextSession.user.id
+              ? prev
+              : {
+                  id: nextSession.user.id,
+                  email,
+                  emailVisible: false,
+                  displayName:
+                    (nextSession.user.user_metadata?.display_name as string) ||
+                    (email ? email.split('@')[0] : 'Reader'),
+                  bio: '',
+                  avatarUrl: '',
+                  hasMaturePassword: false,
+                  profileCompleted: false,
+                  authProvider: 'supabase',
+                }
+          );
           loadSupabaseUserData(client, nextSession.user.id);
         } else {
           setUser(null);
@@ -381,7 +392,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { error: 'Please enter both your email and password.' };
       }
 
-      const client = supabaseClient || (await resolveSupabaseClient());
+      const resolved = supabaseClient
+        ? { client: supabaseClient, configIssue: supabaseConfigIssue || undefined }
+        : await resolveSupabaseClient();
+      const client = resolved.client;
+      if (resolved.configIssue) setSupabaseConfigIssue(resolved.configIssue);
+
       if (client) {
         setSupabaseClient(client);
         const { data, error } = await client.auth.signInWithPassword({
@@ -426,20 +442,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Static preview fallback below
       }
 
-      const fallback = await browserSignIn(cleanEmail, password);
-      if (fallback.error || !fallback.profile) {
-        return { error: fallback.error || 'Invalid email or password.' };
+      try {
+        const fallback = await browserSignIn(cleanEmail, password);
+        if (fallback.error || !fallback.profile) {
+          return { error: fallback.error || 'Invalid email or password.' };
+        }
+        setUsingBrowserFallback(true);
+        setUser(fallback.profile);
+        setNeedsProfileOnboarding(!fallback.profile.profileCompleted);
+        const data = await browserLoadUserData(fallback.profile.id);
+        setSavedBooks(data.savedBooks);
+        setProgressMap(data.progressMap);
+        closeAuthModal();
+        return {};
+      } catch {
+        return { error: 'Unable to sign in right now. Please try again.' };
       }
-      setUsingBrowserFallback(true);
-      setUser(fallback.profile);
-      setNeedsProfileOnboarding(!fallback.profile.profileCompleted);
-      const data = await browserLoadUserData(fallback.profile.id);
-      setSavedBooks(data.savedBooks);
-      setProgressMap(data.progressMap);
-      closeAuthModal();
-      return {};
     },
-    [supabaseClient, closeAuthModal, loadLocalUserData, loadSupabaseUserData]
+    [supabaseClient, supabaseConfigIssue, closeAuthModal, loadLocalUserData, loadSupabaseUserData]
   );
 
   const signUp = useCallback(
@@ -457,7 +477,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return { error: 'Password must be at least 6 characters.' };
       }
 
-      const client = supabaseClient || (await resolveSupabaseClient());
+      const resolved = supabaseClient
+        ? { client: supabaseClient, configIssue: supabaseConfigIssue || undefined }
+        : await resolveSupabaseClient();
+      const client = resolved.client;
+      if (resolved.configIssue) setSupabaseConfigIssue(resolved.configIssue);
+
       if (client) {
         setSupabaseClient(client);
         const resolvedName = cleanName || cleanEmail.split('@')[0] || 'Reader';
@@ -526,19 +551,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Static preview fallback below
       }
 
-      const fallback = await browserSignUp(cleanEmail, password, cleanName);
-      if (fallback.error || !fallback.profile) {
-        return { error: fallback.error || 'Unable to create account.' };
+      try {
+        const fallback = await browserSignUp(cleanEmail, password, cleanName);
+        if (fallback.error || !fallback.profile) {
+          return { error: fallback.error || 'Unable to create account.' };
+        }
+        setUsingBrowserFallback(true);
+        setUser(fallback.profile);
+        setSavedBooks([]);
+        setProgressMap({});
+        setNeedsProfileOnboarding(true);
+        closeAuthModal();
+        return {};
+      } catch {
+        return { error: 'Unable to create account right now. Please try again.' };
       }
-      setUsingBrowserFallback(true);
-      setUser(fallback.profile);
-      setSavedBooks([]);
-      setProgressMap({});
-      setNeedsProfileOnboarding(true);
-      closeAuthModal();
-      return {};
     },
-    [supabaseClient, closeAuthModal]
+    [supabaseClient, supabaseConfigIssue, closeAuthModal]
   );
 
   const saveProfile = useCallback(
@@ -867,6 +896,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         isAuthLoading,
         isSupabaseMode: Boolean(supabaseClient),
+        supabaseConfigIssue,
         needsProfileOnboarding,
         dismissProfileOnboarding,
         publicProfiles,

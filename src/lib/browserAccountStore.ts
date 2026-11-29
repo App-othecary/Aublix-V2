@@ -150,16 +150,34 @@ function getAllByIndex<T>(
   });
 }
 
+const memUsers = new Map<string, StoredLocalAccount>();
+const memLibrary = new Map<string, StoredSavedBookRow>();
+const memProgress = new Map<string, StoredProgressRow>();
+
+async function safeOpenDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return null;
+  try {
+    return await openDb();
+  } catch {
+    return null;
+  }
+}
+
 export async function browserSignUp(
   email: string,
   password: string,
   displayName?: string
 ): Promise<{ profile?: UserProfile; error?: string }> {
   const cleanEmail = email.trim().toLowerCase();
-  const db = await openDb();
-  const existing = await runTx<StoredLocalAccount | undefined>(db, STORE_USERS, 'readonly', (s) =>
-    s.index('email').get(cleanEmail)
-  );
+  const db = await safeOpenDb();
+  let existing: StoredLocalAccount | undefined;
+  if (db) {
+    existing = await runTx<StoredLocalAccount | undefined>(db, STORE_USERS, 'readonly', (s) =>
+      s.index('email').get(cleanEmail)
+    );
+  } else {
+    existing = Array.from(memUsers.values()).find((u) => u.email === cleanEmail);
+  }
   if (existing) {
     return { error: 'An account with this email already exists. Please sign in instead.' };
   }
@@ -179,7 +197,11 @@ export async function browserSignUp(
     profileCompleted: false,
     createdAt: new Date().toISOString(),
   };
-  await runTx(db, STORE_USERS, 'readwrite', (s) => s.add(newAccount));
+  if (db) {
+    await runTx(db, STORE_USERS, 'readwrite', (s) => s.add(newAccount));
+  } else {
+    memUsers.set(newAccount.id, newAccount);
+  }
   return { profile: toClientProfile(newAccount) };
 }
 
@@ -188,10 +210,13 @@ export async function browserSignIn(
   password: string
 ): Promise<{ profile?: UserProfile; error?: string }> {
   const cleanEmail = email.trim().toLowerCase();
-  const db = await openDb();
-  const user = await runTx<StoredLocalAccount | undefined>(db, STORE_USERS, 'readonly', (s) =>
-    s.index('email').get(cleanEmail)
-  );
+  const db = await safeOpenDb();
+  const user = db
+    ? await runTx<StoredLocalAccount | undefined>(db, STORE_USERS, 'readonly', (s) =>
+        s.index('email').get(cleanEmail)
+      )
+    : Array.from(memUsers.values()).find((u) => u.email === cleanEmail);
+
   if (!user || !(await verifySecret(password, user.passwordHash, user.salt))) {
     return { error: 'Invalid email or password.' };
   }
@@ -210,10 +235,12 @@ export async function browserSaveProfile(
     clearMaturePassword?: boolean;
   }
 ): Promise<{ profile?: UserProfile; error?: string }> {
-  const db = await openDb();
-  const user = await runTx<StoredLocalAccount | undefined>(db, STORE_USERS, 'readonly', (s) =>
-    s.get(userId)
-  );
+  const db = await safeOpenDb();
+  const user = db
+    ? await runTx<StoredLocalAccount | undefined>(db, STORE_USERS, 'readonly', (s) =>
+        s.get(userId)
+      )
+    : memUsers.get(userId);
   if (!user) {
     return { error: 'Account not found. Please sign in again.' };
   }
@@ -235,14 +262,20 @@ export async function browserSaveProfile(
   }
   user.profileCompleted = true;
 
-  await runTx(db, STORE_USERS, 'readwrite', (s) => s.put(user));
+  if (db) {
+    await runTx(db, STORE_USERS, 'readwrite', (s) => s.put(user));
+  } else {
+    memUsers.set(user.id, user);
+  }
   return { profile: toClientProfile(user) };
 }
 
 export async function browserListPublicProfiles(): Promise<PublicProfilePreview[]> {
   try {
-    const db = await openDb();
-    const all = await runTx<StoredLocalAccount[]>(db, STORE_USERS, 'readonly', (s) => s.getAll());
+    const db = await safeOpenDb();
+    const all = db
+      ? await runTx<StoredLocalAccount[]>(db, STORE_USERS, 'readonly', (s) => s.getAll())
+      : Array.from(memUsers.values());
     return all
       .filter((u) => Boolean(u.profileCompleted || u.bio || u.avatarUrl))
       .slice(-12)
@@ -267,10 +300,12 @@ export async function browserUnlockMature(
   if (!userId) {
     return { unlocked: true, hasMaturePassword: false };
   }
-  const db = await openDb();
-  const user = await runTx<StoredLocalAccount | undefined>(db, STORE_USERS, 'readonly', (s) =>
-    s.get(userId)
-  );
+  const db = await safeOpenDb();
+  const user = db
+    ? await runTx<StoredLocalAccount | undefined>(db, STORE_USERS, 'readonly', (s) =>
+        s.get(userId)
+      )
+    : memUsers.get(userId);
   if (!user) {
     return { unlocked: true, hasMaturePassword: false };
   }
@@ -278,7 +313,11 @@ export async function browserUnlockMature(
     const { hash, salt } = await hashSecret(password);
     user.maturePasswordHash = hash;
     user.matureSalt = salt;
-    await runTx(db, STORE_USERS, 'readwrite', (s) => s.put(user));
+    if (db) {
+      await runTx(db, STORE_USERS, 'readwrite', (s) => s.put(user));
+    } else {
+      memUsers.set(user.id, user);
+    }
     return { unlocked: true, hasMaturePassword: true };
   }
   const valid = await verifySecret(password, user.maturePasswordHash, user.matureSalt);
@@ -292,11 +331,16 @@ export async function browserLoadUserData(userId: string): Promise<{
   savedBooks: SavedBook[];
   progressMap: Record<string, ListeningProgress>;
 }> {
-  const db = await openDb();
-  const [libRows, progRows] = await Promise.all([
-    getAllByIndex<StoredSavedBookRow>(db, STORE_LIBRARY, 'userId', userId),
-    getAllByIndex<StoredProgressRow>(db, STORE_PROGRESS, 'userId', userId),
-  ]);
+  const db = await safeOpenDb();
+  const [libRows, progRows] = db
+    ? await Promise.all([
+        getAllByIndex<StoredSavedBookRow>(db, STORE_LIBRARY, 'userId', userId),
+        getAllByIndex<StoredProgressRow>(db, STORE_PROGRESS, 'userId', userId),
+      ])
+    : [
+        Array.from(memLibrary.values()).filter((r) => r.userId === userId),
+        Array.from(memProgress.values()).filter((r) => r.userId === userId),
+      ];
   const savedBooks: SavedBook[] = libRows
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
     .map((r) => ({
@@ -312,7 +356,7 @@ export async function browserLoadUserData(userId: string): Promise<{
 }
 
 export async function browserSaveBook(userId: string, item: SavedBook): Promise<void> {
-  const db = await openDb();
+  const db = await safeOpenDb();
   const row: StoredSavedBookRow = {
     key: `${userId}:${item.bookId}`,
     userId,
@@ -320,23 +364,35 @@ export async function browserSaveBook(userId: string, item: SavedBook): Promise<
     savedAt: item.savedAt,
     bookSnapshot: item.bookSnapshot,
   };
-  await runTx(db, STORE_LIBRARY, 'readwrite', (s) => s.put(row));
+  if (db) {
+    await runTx(db, STORE_LIBRARY, 'readwrite', (s) => s.put(row));
+  } else {
+    memLibrary.set(row.key, row);
+  }
 }
 
 export async function browserDeleteBook(userId: string, bookId: string): Promise<void> {
-  const db = await openDb();
-  await runTx(db, STORE_LIBRARY, 'readwrite', (s) => s.delete(`${userId}:${bookId}`));
+  const db = await safeOpenDb();
+  if (db) {
+    await runTx(db, STORE_LIBRARY, 'readwrite', (s) => s.delete(`${userId}:${bookId}`));
+  } else {
+    memLibrary.delete(`${userId}:${bookId}`);
+  }
 }
 
 export async function browserUpsertProgress(
   userId: string,
   entry: ListeningProgress
 ): Promise<void> {
-  const db = await openDb();
+  const db = await safeOpenDb();
   const row: StoredProgressRow = {
     ...entry,
     key: `${userId}:${entry.bookId}`,
     userId,
   };
-  await runTx(db, STORE_PROGRESS, 'readwrite', (s) => s.put(row));
+  if (db) {
+    await runTx(db, STORE_PROGRESS, 'readwrite', (s) => s.put(row));
+  } else {
+    memProgress.set(row.key, row);
+  }
 }

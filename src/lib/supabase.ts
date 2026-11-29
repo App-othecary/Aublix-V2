@@ -14,7 +14,12 @@ export function isValidSupabaseConfig(url: string, anonKey: string): boolean {
   ) {
     return false;
   }
-  if (!anonKey || anonKey === 'undefined' || anonKey === 'null') {
+  if (
+    !anonKey ||
+    anonKey === 'undefined' ||
+    anonKey === 'null' ||
+    anonKey.startsWith('sb_secret_')
+  ) {
     return false;
   }
   try {
@@ -50,17 +55,21 @@ let activeClient: SupabaseClient | null = buildSupabaseClient(
 export const isSupabaseConfigured = Boolean(activeClient);
 export const supabase: SupabaseClient | null = activeClient;
 
-export async function resolveSupabaseClient(): Promise<SupabaseClient | null> {
-  if (activeClient) return activeClient;
+export async function resolveSupabaseClient(): Promise<{
+  client: SupabaseClient | null;
+  configIssue?: string;
+}> {
+  if (activeClient) return { client: activeClient };
   try {
     const res = await fetch('/api/config');
     const contentType = res.headers.get('content-type') || '';
     if (!res.ok || !contentType.includes('application/json')) {
-      return null;
+      return { client: null };
     }
     const json = (await res.json()) as {
       supabaseUrl?: string;
       supabaseAnonKey?: string;
+      configIssue?: string;
     };
     const url = (json.supabaseUrl || '').trim();
     const anonKey = (json.supabaseAnonKey || '').trim();
@@ -68,8 +77,8 @@ export async function resolveSupabaseClient(): Promise<SupabaseClient | null> {
     if (runtimeClient) {
       activeClient = runtimeClient;
     }
-    return runtimeClient;
+    return { client: runtimeClient, configIssue: json.configIssue };
   } catch {
-    return null;
+    return { client: null };
   }
 }

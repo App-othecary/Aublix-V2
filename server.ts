@@ -55,35 +55,46 @@ interface LocalStore {
   progress: StoredProgress[];
 }
 
+let memoryStore: LocalStore | null = null;
+
 function ensureStore(): LocalStore {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(STORE_PATH)) {
-    const empty: LocalStore = { users: [], savedBooks: [], progress: [] };
-    fs.writeFileSync(STORE_PATH, JSON.stringify(empty, null, 2), 'utf8');
-    return empty;
-  }
+  if (memoryStore) return memoryStore;
   try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(STORE_PATH)) {
+      const empty: LocalStore = { users: [], savedBooks: [], progress: [] };
+      fs.writeFileSync(STORE_PATH, JSON.stringify(empty, null, 2), 'utf8');
+      memoryStore = empty;
+      return memoryStore;
+    }
     const raw = fs.readFileSync(STORE_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<LocalStore>;
-    return {
+    memoryStore = {
       users: Array.isArray(parsed.users) ? parsed.users : [],
       savedBooks: Array.isArray(parsed.savedBooks) ? parsed.savedBooks : [],
       progress: Array.isArray(parsed.progress) ? parsed.progress : [],
     };
+    return memoryStore;
   } catch {
-    return { users: [], savedBooks: [], progress: [] };
+    memoryStore = { users: [], savedBooks: [], progress: [] };
+    return memoryStore;
   }
 }
 
 function saveStore(store: LocalStore): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  memoryStore = store;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpPath = `${STORE_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmpPath, STORE_PATH);
+  } catch {
+    // Keep operating in memoryStore if deployed on a read-only filesystem
   }
-  const tmpPath = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
-  fs.renameSync(tmpPath, STORE_PATH);
 }
 
 function hashPassword(password: string, salt?: string): { hash: string; salt: string } {
@@ -308,19 +319,62 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
-  // Runtime public configuration (supports Secrets added after build)
+  // Runtime public configuration (never exposes private/secret Supabase keys)
   app.get('/api/config', (_req, res) => {
-    const supabaseUrl = (
+    const rawUrl = (
       process.env.VITE_SUPABASE_URL ||
       process.env.SUPABASE_URL ||
       ''
     ).trim();
-    const supabaseAnonKey = (
+    const rawAnonKey = (
       process.env.VITE_SUPABASE_ANON_KEY ||
       process.env.SUPABASE_ANON_KEY ||
       ''
     ).trim();
-    res.json({ supabaseUrl, supabaseAnonKey });
+
+    let isValidUrl = false;
+    try {
+      const parsed = new URL(rawUrl);
+      isValidUrl =
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !rawUrl.includes('your-project-ref');
+    } catch {
+      isValidUrl = false;
+    }
+
+    const isSecretKey =
+      rawAnonKey.startsWith('sb_secret_') || rawAnonKey.includes('"service_role"');
+    let isJwtServiceRole = false;
+    if (rawAnonKey.startsWith('eyJ') && rawAnonKey.split('.').length === 3) {
+      try {
+        const claims = JSON.parse(
+          Buffer.from(rawAnonKey.split('.')[1], 'base64url').toString('utf8')
+        ) as { role?: string };
+        if (claims.role === 'service_role') {
+          isJwtServiceRole = true;
+        }
+      } catch {
+        // Ignore malformed token payload
+      }
+    }
+
+    const safeAnonKey =
+      rawAnonKey && !isSecretKey && !isJwtServiceRole ? rawAnonKey : '';
+
+    let configIssue: string | undefined;
+    if (rawUrl && !isValidUrl) {
+      configIssue =
+        'VITE_SUPABASE_URL must be your https://<project-id>.supabase.co Project URL (not an API key).';
+    } else if (isSecretKey || isJwtServiceRole) {
+      configIssue =
+        'VITE_SUPABASE_ANON_KEY must be your public publishable/anon key, never your secret key.';
+    }
+
+    res.json({
+      supabaseUrl: isValidUrl ? rawUrl : '',
+      supabaseAnonKey: safeAnonKey,
+      ...(configIssue ? { configIssue } : {}),
+    });
   });
 
   // Live Public Domain Search via Internet Archive (LibriVox collection)

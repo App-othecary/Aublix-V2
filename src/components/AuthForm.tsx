@@ -9,7 +9,7 @@ interface AuthFormProps {
 }
 
 export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthFormProps) {
-  const { signIn, signUp } = useAuth();
+  const { signIn, signUp, supabaseConfigIssue } = useAuth();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -184,6 +184,15 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
             </button>
           </div>
         </div>
+
+        {supabaseConfigIssue && (
+          <p
+            role="status"
+            className="rounded-xl bg-white/[0.04] px-3.5 py-2.5 text-xs leading-relaxed text-[#C2C7D0] ring-1 ring-white/10"
+          >
+            {supabaseConfigIssue}
+          </p>
+        )}
 
         {errorMsg && (
           <p
