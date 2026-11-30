@@ -90,6 +90,8 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+const GUEST_PROGRESS_USER_ID = '__guest__';
+
 async function parseJsonSafe<T>(res: Response): Promise<{ okJson: boolean; data: T | null }> {
   const contentType = res.headers.get('content-type') || '';
   const text = await res.text();
@@ -280,7 +282,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (!client) {
         setSupabaseClient(null);
-        setIsAuthLoading(false);
+        try {
+          const guestData = await browserLoadUserData(GUEST_PROGRESS_USER_ID);
+          if (active) {
+            setProgressMap(guestData.progressMap);
+          }
+        } catch {
+          // Non-blocking IndexedDB fallback
+        }
+        if (active) setIsAuthLoading(false);
         return;
       }
 
@@ -310,8 +320,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               }
         );
         await loadSupabaseUserData(client, session.user.id);
+      } else {
+        try {
+          const guestData = await browserLoadUserData(GUEST_PROGRESS_USER_ID);
+          if (active) {
+            setProgressMap(guestData.progressMap);
+          }
+        } catch {
+          // Non-blocking IndexedDB fallback
+        }
       }
-      setIsAuthLoading(false);
+      if (active) setIsAuthLoading(false);
 
       const { data: sub } = client.auth.onAuthStateChange((_event, nextSession) => {
         if (nextSession?.user) {
@@ -337,7 +356,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } else {
           setUser(null);
           setSavedBooks([]);
-          setProgressMap({});
+          browserLoadUserData(GUEST_PROGRESS_USER_ID)
+            .then((guestData) => setProgressMap(guestData.progressMap))
+            .catch(() => setProgressMap({}));
         }
       });
       unsubscribe = () => sub.subscription.unsubscribe();
@@ -759,9 +780,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUsingBrowserFallback(false);
     setUser(null);
     setSavedBooks([]);
-    setProgressMap({});
     setMatureUnlocked(false);
     setNeedsProfileOnboarding(false);
+    try {
+      const guestData = await browserLoadUserData(GUEST_PROGRESS_USER_ID);
+      setProgressMap(guestData.progressMap);
+    } catch {
+      setProgressMap({});
+    }
   }, [supabaseClient]);
 
   const isBookSaved = useCallback(
@@ -839,7 +865,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const upsertProgress = useCallback(
     async (entry: Omit<ListeningProgress, 'lastListenedAt'>) => {
-      if (!user) return;
       const nowIso = new Date().toISOString();
       const fullEntry: ListeningProgress = {
         ...entry,
@@ -850,6 +875,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         [entry.bookId]: fullEntry,
       }));
+
+      if (!user) {
+        await browserUpsertProgress(GUEST_PROGRESS_USER_ID, fullEntry);
+        return;
+      }
 
       if (supabaseClient && user.authProvider === 'supabase') {
         await supabaseClient.from('listening_progress').upsert(
@@ -887,8 +917,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const continueListening = useMemo(() => {
     return Object.values(progressMap)
-      .filter((p) => p.bookSnapshot && !p.completed && p.totalElapsedSeconds > 2)
-      .sort((a, b) => b.lastListenedAt.localeCompare(a.lastListenedAt));
+      .filter((p) => !p.completed)
+      .sort((a, b) => b.lastListenedAt.localeCompare(a.lastListenedAt))
+      .slice(0, 15);
   }, [progressMap]);
 
   return (

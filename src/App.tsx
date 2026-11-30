@@ -310,13 +310,13 @@ function StreamingAppShell() {
     [catalogBooks]
   );
 
-  const continueBooks = useMemo(
-    () =>
-      continueListening
-        .map((item) => item.bookSnapshot)
-        .filter((b): b is Audiobook => Boolean(b)),
-    [continueListening]
-  );
+  const continueBooks = useMemo(() => {
+    const byId = new Map(catalogBooks.map((b) => [b.id, b]));
+    return continueListening
+      .map((item) => item.bookSnapshot || byId.get(item.bookId))
+      .filter((b): b is Audiobook => Boolean(b))
+      .slice(0, 15);
+  }, [continueListening, catalogBooks]);
 
   const sampleMatureBook = useMemo(
     () => catalogBooks.find((b) => b.isMature) || catalogBooks[0],
@@ -532,10 +532,10 @@ function StreamingAppShell() {
                   onToggleSave={toggleSaveBook}
                 />
 
-                {user && continueBooks.length > 0 && (
+                {continueBooks.length > 0 && (
                   <BookCarouselRail
                     title="Continue Listening"
-                    subtitle="Pick up right where you paused"
+                    subtitle="Your 15 most recent unfinished audiobooks"
                     books={continueBooks}
                     progressMap={progressMap}
                     onSelectBook={handleOpenBook}

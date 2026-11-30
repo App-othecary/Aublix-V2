@@ -53,7 +53,7 @@ const AudioPlayerContext = createContext<AudioPlayerContextValue | null>(null);
 const SPEED_OPTIONS: PlaybackSpeed[] = [1, 1.25, 1.5, 2];
 
 export function AudioPlayerProvider({ children }: { children: React.ReactNode }) {
-  const { user, progressMap, upsertProgress } = useAuth();
+  const { progressMap, upsertProgress } = useAuth();
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const [activeBook, setActiveBook] = useState<Audiobook | null>(null);
@@ -94,7 +94,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       chDuration: number,
       completed = false
     ) => {
-      if (!user || !book) return;
+      if (!book) return;
       const ch = book.chapters[chIdx];
       if (!ch) return;
       const totalElapsed = computeTotalElapsed(book, chIdx, posSeconds);
@@ -111,7 +111,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         bookSnapshot: book,
       });
     },
-    [user, computeTotalElapsed, upsertProgress, playbackSpeed]
+    [computeTotalElapsed, upsertProgress, playbackSpeed]
   );
 
   // Initialize single persistent HTMLAudioElement
@@ -199,7 +199,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       const pos = audio.currentTime;
       setCurrentTime(pos);
       const now = Date.now();
-      if (activeBook && now - lastSyncRef.current > 25000) {
+      if (activeBook && now - lastSyncRef.current > 10000) {
         lastSyncRef.current = now;
         syncProgressNow(
           activeBook,
@@ -224,6 +224,13 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         pendingSeekRef.current = 0;
         setCurrentChapterIndex(nextIdx);
         setCurrentTime(0);
+        syncProgressNow(
+          activeBook,
+          nextIdx,
+          0,
+          activeBook.chapters[nextIdx]?.durationSeconds || 0,
+          false
+        );
       } else {
         setIsPlaying(false);
         syncProgressNow(
@@ -242,6 +249,17 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       setAudioError('Unable to stream this track right now. Tap play to retry.');
     };
 
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && activeBook) {
+        syncProgressNow(
+          activeBook,
+          currentChapterIndex,
+          audio.currentTime,
+          audio.duration || currentChapter?.durationSeconds || 0
+        );
+      }
+    };
+
     audio.addEventListener('loadedmetadata', onLoadedMetadata);
     audio.addEventListener('playing', onPlaying);
     audio.addEventListener('pause', onPause);
@@ -250,6 +268,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('error', onError);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
@@ -260,6 +279,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [activeBook, currentChapterIndex, currentChapter, sleepTimerMode, syncProgressNow]);
 
@@ -314,15 +334,29 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         }
         audioRef.current.play().catch(() => {});
         setIsFullPlayerOpen(true);
+        syncProgressNow(
+          book,
+          targetChapterIdx,
+          typeof startSeconds === 'number' ? startSeconds : audioRef.current.currentTime,
+          book.chapters[targetChapterIdx]?.durationSeconds || 0,
+          false
+        );
         return;
       }
 
+      const clampedChapterIdx = Math.min(
+        targetChapterIdx,
+        Math.max(0, book.chapters.length - 1)
+      );
+      const chapterDuration = book.chapters[clampedChapterIdx]?.durationSeconds || 0;
+
       pendingSeekRef.current = targetPos;
       setActiveBook(book);
-      setCurrentChapterIndex(Math.min(targetChapterIdx, Math.max(0, book.chapters.length - 1)));
+      setCurrentChapterIndex(clampedChapterIdx);
       setCurrentTime(targetPos);
-      setDuration(book.chapters[targetChapterIdx]?.durationSeconds || 0);
+      setDuration(chapterDuration);
       setIsFullPlayerOpen(true);
+      syncProgressNow(book, clampedChapterIdx, targetPos, chapterDuration, false);
 
       // Enrich full chapter list only when not already pre-baked into the catalog
       if (book.archiveId && !book.chaptersPrebaked && book.chapters.length <= 4) {
@@ -341,7 +375,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         });
       }
     },
-    [activeBook?.id, currentChapterIndex, progressMap]
+    [activeBook?.id, currentChapterIndex, progressMap, syncProgressNow]
   );
 
   const togglePlayPause = useCallback(() => {
@@ -389,12 +423,14 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     (index: number) => {
       if (!activeBook) return;
       if (index < 0 || index >= activeBook.chapters.length) return;
+      const chapterDur = activeBook.chapters[index].durationSeconds || 0;
       pendingSeekRef.current = 0;
       setCurrentChapterIndex(index);
       setCurrentTime(0);
-      setDuration(activeBook.chapters[index].durationSeconds || 0);
+      setDuration(chapterDur);
+      syncProgressNow(activeBook, index, 0, chapterDur, false);
     },
-    [activeBook]
+    [activeBook, syncProgressNow]
   );
 
   const nextChapter = useCallback(() => {
