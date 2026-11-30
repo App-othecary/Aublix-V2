@@ -35,6 +35,7 @@ import {
 } from './lib/catalog';
 import {
   buildPersonalizedRecommendations,
+  DEFAULT_TOP_10_IDS,
   fetchTop10Books,
   fetchUserRecentProgress,
 } from './lib/discovery';
@@ -253,10 +254,29 @@ function StreamingAppShell() {
     [searchResults, selectedCategory]
   );
 
-  const featuredBook = useMemo(
-    () => catalogBooks.find((b) => b.featured) || catalogBooks[0],
-    [catalogBooks]
-  );
+  const heroSlides = useMemo<RankedAudiobook[]>(() => {
+    if (top10Books.length > 0) return top10Books;
+    const byId = new Map(catalogBooks.map((b) => [b.id, b]));
+    const fallbackSlides: RankedAudiobook[] = [];
+    for (const id of DEFAULT_TOP_10_IDS) {
+      const book = byId.get(id);
+      if (book) {
+        fallbackSlides.push({
+          rank: fallbackSlides.length + 1,
+          book,
+          listenerCount: 0,
+          isFallback: true,
+        });
+      }
+    }
+    if (fallbackSlides.length > 0) return fallbackSlides;
+    return catalogBooks.slice(0, 10).map((book, idx) => ({
+      rank: idx + 1,
+      book,
+      listenerCount: 0,
+      isFallback: true,
+    }));
+  }, [top10Books, catalogBooks]);
 
   const popularClassics = useMemo(
     () =>
@@ -504,9 +524,9 @@ function StreamingAppShell() {
             ) : (
               <>
                 <HeroBanner
-                  book={featuredBook}
-                  progress={progressMap[featuredBook.id]}
-                  isSaved={isBookSaved(featuredBook.id)}
+                  slides={heroSlides}
+                  progressMap={progressMap}
+                  isBookSaved={isBookSaved}
                   onListenNow={handlePlayBook}
                   onOpenDetails={handleOpenBook}
                   onToggleSave={toggleSaveBook}

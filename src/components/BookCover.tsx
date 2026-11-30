@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface BookCoverProps {
   title: string;
@@ -22,6 +22,11 @@ export function BookCover({
   compact = false,
 }: BookCoverProps) {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [coverUrl]);
+
   const showImage = Boolean(coverUrl) && !imgError;
 
   return (

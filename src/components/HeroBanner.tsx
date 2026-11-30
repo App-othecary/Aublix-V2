@@ -1,41 +1,95 @@
-import { Bookmark, Check, Info, Play } from 'lucide-react';
+import {
+  Bookmark,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Info,
+  Play,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { formatDurationCompact } from '../lib/format';
-import { Audiobook, ListeningProgress } from '../types/audiobook';
+import {
+  Audiobook,
+  ListeningProgress,
+  RankedAudiobook,
+} from '../types/audiobook';
 import { BookCover } from './BookCover';
 
 interface HeroBannerProps {
-  book: Audiobook;
-  progress?: ListeningProgress;
-  isSaved: boolean;
+  slides: RankedAudiobook[];
+  progressMap: Record<string, ListeningProgress>;
+  isBookSaved: (bookId: string) => boolean;
   onListenNow: (book: Audiobook) => void;
   onOpenDetails: (book: Audiobook) => void;
   onToggleSave: (book: Audiobook) => void;
+  autoRotateMs?: number;
 }
 
 export function HeroBanner({
-  book,
-  progress,
-  isSaved,
+  slides,
+  progressMap,
+  isBookSaved,
   onListenNow,
   onOpenDetails,
   onToggleSave,
+  autoRotateMs = 7000,
 }: HeroBannerProps) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+
+  const safeIndex = slides.length > 0 ? activeIndex % slides.length : 0;
+  const currentSlide = slides[safeIndex];
+
+  useEffect(() => {
+    if (slides.length <= 1 || isPaused) return;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) return;
+
+    const timer = window.setInterval(() => {
+      setActiveIndex((prev) => (prev + 1) % slides.length);
+    }, autoRotateMs);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [slides.length, isPaused, autoRotateMs]);
+
+  if (!currentSlide) return null;
+
+  const { book, rank } = currentSlide;
+  const progress = progressMap[book.id];
+  const isSaved = isBookSaved(book.id);
   const isResuming = Boolean(progress && progress.totalElapsedSeconds > 5);
+
+  const goPrev = () => {
+    setActiveIndex((prev) => (prev - 1 + slides.length) % slides.length);
+  };
+
+  const goNext = () => {
+    setActiveIndex((prev) => (prev + 1) % slides.length);
+  };
 
   return (
     <section
-      aria-label="Featured audiobook"
+      aria-label="Featured Top 10 audiobooks"
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+      onFocusCapture={() => setIsPaused(true)}
+      onBlurCapture={() => setIsPaused(false)}
       className="relative overflow-hidden rounded-2xl bg-[#13161D] ring-1 ring-white/[0.08]"
     >
       {/* Atmospheric blurred cover backdrop */}
       {book.coverUrl && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <img
+            key={`bg-${book.id}`}
             src={book.coverUrl}
             alt=""
             aria-hidden="true"
             referrerPolicy="no-referrer"
-            className="h-full w-full scale-110 object-cover opacity-25 blur-2xl"
+            className="h-full w-full scale-110 object-cover opacity-25 blur-2xl transition-opacity duration-500"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0B0D11] via-[#0B0D11]/75 to-[#0B0D11]/40 md:bg-gradient-to-r md:from-[#0B0D11] md:via-[#0B0D11]/85 md:to-transparent" />
         </div>
@@ -44,8 +98,8 @@ export function HeroBanner({
       <div className="relative z-10 grid grid-cols-1 items-center gap-6 p-5 sm:p-7 md:grid-cols-[1fr_220px] md:gap-10 lg:grid-cols-[1fr_250px] lg:p-10">
         {/* Copy & Actions */}
         <div className="order-2 flex flex-col items-start md:order-1">
-          <p className="text-xs font-medium tracking-wide text-[#E5A93C]">
-            Featured Public Domain Edition
+          <p className="font-mono-tabular text-xs font-medium tracking-wide text-[#E5A93C]">
+            Top 10 Spotlight · #{rank} on Aublix
           </p>
 
           <h1 className="font-display mt-2 max-w-2xl text-2xl leading-tight font-semibold text-balance text-[#F4F1EA] sm:text-4xl lg:text-[2.65rem]">
@@ -98,9 +152,42 @@ export function HeroBanner({
               )}
             </button>
           </div>
+
+          {slides.length > 1 && (
+            <div className="mt-5 flex w-full items-center border-t border-white/[0.06] pt-4">
+              <div
+                className="flex w-full max-w-xs items-center gap-1.5"
+                role="tablist"
+                aria-label="Top 10 featured books"
+              >
+                {slides.map((slide, index) => {
+                  const isActive = index === safeIndex;
+                  return (
+                    <button
+                      key={slide.book.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-label={`Show #${slide.rank}: ${slide.book.title}`}
+                      onClick={() => setActiveIndex(index)}
+                      className="flex min-h-[36px] flex-1 items-center py-2 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                    >
+                      <span
+                        className={`block h-1 w-full rounded-sm transition-colors duration-200 ${
+                          isActive
+                            ? 'bg-[#E5A93C]'
+                            : 'bg-white/[0.14] hover:bg-white/[0.3]'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Cover */}
+        {/* Cover + Bottom-Right Slide Buttons */}
         <div className="order-1 mx-auto w-36 sm:w-44 md:order-2 md:w-full">
           <button
             type="button"
@@ -109,6 +196,7 @@ export function HeroBanner({
             aria-label={`View ${book.title}`}
           >
             <BookCover
+              key={book.id}
               title={book.title}
               author={book.author}
               coverUrl={book.coverUrl}
@@ -121,6 +209,30 @@ export function HeroBanner({
               }
             />
           </button>
+
+          {slides.length > 1 && (
+            <div className="mt-3 flex w-full items-center justify-end gap-1.5">
+              <span className="font-mono-tabular mr-1 text-xs text-[#8C93A1]">
+                {safeIndex + 1} / {slides.length}
+              </span>
+              <button
+                type="button"
+                onClick={goPrev}
+                aria-label="Previous featured book"
+                className="flex h-11 w-11 items-center justify-center rounded-lg bg-white/[0.05] text-[#C2C7D0] ring-1 ring-white/[0.08] transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={goNext}
+                aria-label="Next featured book"
+                className="flex h-11 w-11 items-center justify-center rounded-lg bg-white/[0.05] text-[#C2C7D0] ring-1 ring-white/[0.08] transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </section>
