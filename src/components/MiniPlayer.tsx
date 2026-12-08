@@ -24,10 +24,17 @@ export function MiniPlayer() {
     <div
       className="fixed right-0 bottom-16 left-0 z-30 border-t border-white/[0.08] bg-[#13161D]/95 backdrop-blur-lg md:bottom-0 md:border-t"
       role="region"
-      aria-label="Audio mini player"
+      aria-label={`Audio mini player: ${activeBook.title}`}
     >
       {/* Thin top progress line */}
-      <div className="h-[2px] w-full bg-white/[0.08]">
+      <div
+        role="progressbar"
+        aria-label="Current chapter progress"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(progressPercent)}
+        className="h-[2px] w-full bg-white/[0.08]"
+      >
         <div
           className="h-full bg-[#E5A93C] transition-[width] duration-200"
           style={{ width: `${progressPercent}%` }}
@@ -39,8 +46,8 @@ export function MiniPlayer() {
         <button
           type="button"
           onClick={openFullPlayer}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
-          aria-label="Expand full screen audio player"
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+          aria-label={`Expand full screen audio player for ${activeBook.title}, ${currentChapter.title}`}
         >
           <div className="w-8 shrink-0">
             <BookCover
@@ -77,7 +84,7 @@ export function MiniPlayer() {
           <button
             type="button"
             onClick={togglePlayPause}
-            aria-label={isPlaying ? 'Pause audiobook' : 'Play audiobook'}
+            aria-label={isPlaying ? `Pause ${activeBook.title}` : `Play ${activeBook.title}`}
             className="flex h-11 w-11 items-center justify-center rounded-full bg-[#E5A93C] text-[#0B0D11] transition-transform hover:bg-[#EEB854] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
           >
             {isBuffering ? (
@@ -85,14 +92,14 @@ export function MiniPlayer() {
             ) : isPlaying ? (
               <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
             ) : (
-              <Play className="h-4 w-4 fill-current translate-x-0.5" aria-hidden="true" />
+              <Play className="h-4 w-4 translate-x-0.5 fill-current" aria-hidden="true" />
             )}
           </button>
 
           <button
             type="button"
             onClick={openFullPlayer}
-            aria-label="Open full player"
+            aria-label="Open full screen player"
             className="flex h-11 w-11 items-center justify-center rounded-full text-[#9BA1AE] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
           >
             <ChevronUp className="h-5 w-5" aria-hidden="true" />

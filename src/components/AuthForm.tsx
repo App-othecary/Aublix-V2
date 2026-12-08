@@ -1,14 +1,20 @@
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { AuthMode, useAuth } from '../context/AuthContext';
 
 interface AuthFormProps {
+  headingId?: string;
   initialMode?: AuthMode;
   reason?: string | null;
   onSuccess?: () => void;
 }
 
-export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthFormProps) {
+export function AuthForm({
+  headingId,
+  initialMode = 'signin',
+  reason,
+  onSuccess,
+}: AuthFormProps) {
   const { signIn, signUp, supabaseConfigIssue } = useAuth();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState('');
@@ -18,6 +24,9 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  const formPanelId = useId();
+  const errorId = useId();
 
   useEffect(() => {
     setMode(initialMode);
@@ -53,10 +62,19 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
     }
   };
 
+  const switchMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+  };
+
   return (
     <div>
       <div>
-        <h2 className="font-display text-2xl font-semibold tracking-tight text-[#F4F1EA]">
+        <h2
+          id={headingId}
+          className="font-display pr-10 text-2xl font-semibold tracking-tight text-[#F4F1EA]"
+        >
           {mode === 'signin' ? 'Sign In to Aublix' : 'Create Your Account'}
         </h2>
         <p className="mt-1.5 text-xs leading-relaxed text-[#9BA1AE]">
@@ -77,15 +95,15 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
           type="button"
           role="tab"
           aria-selected={mode === 'signin'}
-          onClick={() => {
-            setMode('signin');
-            setErrorMsg(null);
-            setNoticeMsg(null);
+          aria-controls={formPanelId}
+          onClick={() => switchMode('signin')}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowRight') switchMode('signup');
           }}
-          className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+          className={`min-h-[44px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
             mode === 'signin'
               ? 'bg-[#1B1F29] text-[#F4F1EA]'
-              : 'text-[#8C93A1] hover:text-[#F4F1EA]'
+              : 'text-[#9BA1AE] hover:text-[#F4F1EA]'
           }`}
         >
           Sign In
@@ -94,22 +112,27 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
           type="button"
           role="tab"
           aria-selected={mode === 'signup'}
-          onClick={() => {
-            setMode('signup');
-            setErrorMsg(null);
-            setNoticeMsg(null);
+          aria-controls={formPanelId}
+          onClick={() => switchMode('signup')}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') switchMode('signin');
           }}
-          className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+          className={`min-h-[44px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
             mode === 'signup'
               ? 'bg-[#1B1F29] text-[#F4F1EA]'
-              : 'text-[#8C93A1] hover:text-[#F4F1EA]'
+              : 'text-[#9BA1AE] hover:text-[#F4F1EA]'
           }`}
         >
           Create Account
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+      <form
+        id={formPanelId}
+        onSubmit={handleSubmit}
+        className="mt-5 space-y-4"
+        noValidate={false}
+      >
         {mode === 'signup' && (
           <div>
             <label
@@ -122,10 +145,11 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
               id="auth-display-name"
               type="text"
               maxLength={60}
+              autoComplete="name"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="How other readers see you"
-              className="mt-1.5 h-11 w-full rounded-xl bg-[#0B0D11] px-3.5 text-sm text-[#F4F1EA] ring-1 ring-white/10 placeholder:text-[#5F6673] focus:ring-[#E5A93C] focus:outline-none"
+              className="mt-1.5 h-11 w-full rounded-xl bg-[#0B0D11] px-3.5 text-sm text-[#F4F1EA] ring-1 ring-white/10 placeholder:text-[#8C93A1] focus:ring-[#E5A93C] focus:outline-none"
             />
           </div>
         )}
@@ -142,10 +166,12 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
             type="email"
             required
             autoComplete="email"
+            aria-invalid={Boolean(errorMsg)}
+            aria-describedby={errorMsg ? errorId : undefined}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="you@example.com"
-            className="mt-1.5 h-11 w-full rounded-xl bg-[#0B0D11] px-3.5 text-sm text-[#F4F1EA] ring-1 ring-white/10 placeholder:text-[#5F6673] focus:ring-[#E5A93C] focus:outline-none"
+            className="mt-1.5 h-11 w-full rounded-xl bg-[#0B0D11] px-3.5 text-sm text-[#F4F1EA] ring-1 ring-white/10 placeholder:text-[#8C93A1] focus:ring-[#E5A93C] focus:outline-none"
           />
         </div>
 
@@ -163,18 +189,21 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
               required
               minLength={6}
               autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+              aria-invalid={Boolean(errorMsg)}
+              aria-describedby={errorMsg ? errorId : undefined}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={
                 mode === 'signup' ? 'At least 6 characters' : 'Enter your password'
               }
-              className="h-11 w-full rounded-xl bg-[#0B0D11] pr-11 pl-3.5 text-sm text-[#F4F1EA] ring-1 ring-white/10 placeholder:text-[#5F6673] focus:ring-[#E5A93C] focus:outline-none"
+              className="h-11 w-full rounded-xl bg-[#0B0D11] pr-12 pl-3.5 text-sm text-[#F4F1EA] ring-1 ring-white/10 placeholder:text-[#8C93A1] focus:ring-[#E5A93C] focus:outline-none"
             />
             <button
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
+              aria-pressed={showPassword}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
-              className="absolute top-1/2 right-1 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#8C93A1] hover:text-[#F4F1EA] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              className="absolute top-1/2 right-0.5 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[#9BA1AE] hover:text-[#F4F1EA] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
             >
               {showPassword ? (
                 <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -196,6 +225,7 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
 
         {errorMsg && (
           <p
+            id={errorId}
             role="alert"
             className="rounded-xl bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300 ring-1 ring-red-500/25"
           >
@@ -218,7 +248,10 @@ export function AuthForm({ initialMode = 'signin', reason, onSuccess }: AuthForm
           className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#E5A93C] text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
         >
           {loading ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <span className="sr-only">Submitting</span>
+            </>
           ) : (
             <span>{mode === 'signin' ? 'Sign In' : 'Create Account & Continue'}</span>
           )}

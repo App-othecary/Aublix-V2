@@ -12,6 +12,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { BookCard } from './components/BookCard';
@@ -331,6 +332,13 @@ function StreamingAppShell() {
 
   return (
     <div className="min-h-dvh bg-[#0B0D11] text-[#F4F1EA]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:rounded-xl focus:bg-[#E5A93C] focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-[#0B0D11] focus:outline-2 focus:outline-offset-2 focus:outline-[#F4F1EA]"
+      >
+        Skip to main content
+      </a>
+
       {/* Top Bar Contract: 3 zones (wordmark — 4 nav links — 1 primary action) */}
       <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#0B0D11]/90 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-10">
@@ -341,7 +349,8 @@ function StreamingAppShell() {
               setSearchQuery('');
               setSelectedCategory('All');
             }}
-            className="font-display text-xl font-semibold tracking-tight text-[#F4F1EA] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+            aria-label="Aublix home"
+            className="font-display min-h-[44px] text-xl font-semibold tracking-tight text-[#F4F1EA] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
           >
             Aublix
           </button>
@@ -361,8 +370,9 @@ function StreamingAppShell() {
               <button
                 key={item.id}
                 type="button"
+                aria-current={activeTab === item.id ? 'page' : undefined}
                 onClick={() => setActiveTab(item.id)}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                className={`min-h-[44px] py-1 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
                   activeTab === item.id
                     ? 'text-[#E5A93C]'
                     : 'text-[#A7ADB9] hover:text-[#F4F1EA]'
@@ -377,13 +387,15 @@ function StreamingAppShell() {
             {user ? (
               <button
                 type="button"
+                aria-label={`Open profile for ${user.displayName}`}
                 onClick={() => setActiveTab('profile')}
-                className="inline-flex min-h-[40px] max-w-[170px] items-center gap-2 rounded-xl bg-white/[0.07] pr-3.5 pl-2 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                className="inline-flex min-h-[44px] max-w-[170px] items-center gap-2 rounded-xl bg-white/[0.07] pr-3.5 pl-2 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.12] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
               >
                 {user.avatarUrl ? (
                   <img
                     src={user.avatarUrl}
-                    alt={user.displayName}
+                    alt=""
+                    aria-hidden="true"
                     className="h-6 w-6 shrink-0 rounded-full object-cover"
                   />
                 ) : (
@@ -395,7 +407,7 @@ function StreamingAppShell() {
               <button
                 type="button"
                 onClick={() => openAuthModal('signin')}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#E5A93C] px-4 text-xs font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#E5A93C] px-4 text-xs font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
               >
                 <User className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Sign In</span>
@@ -407,7 +419,9 @@ function StreamingAppShell() {
 
       {/* Main Content Container */}
       <main
-        className={`mx-auto max-w-7xl px-4 pt-5 sm:px-6 sm:pt-7 lg:px-10 ${bottomSpacerClass}`}
+        id="main-content"
+        tabIndex={-1}
+        className={`mx-auto max-w-7xl px-4 pt-5 focus:outline-none sm:px-6 sm:pt-7 lg:px-10 ${bottomSpacerClass}`}
       >
         {/* DISCOVER VIEW */}
         {activeTab === 'discover' && (
@@ -416,7 +430,7 @@ function StreamingAppShell() {
             <section aria-label="Search and filters" className="space-y-3.5">
               <div className="relative max-w-xl">
                 <Search
-                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#7A818F]"
+                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#9BA1AE]"
                   aria-hidden="true"
                 />
                 <input
@@ -425,14 +439,14 @@ function StreamingAppShell() {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search classics, authors, or LibriVox catalog..."
                   aria-label="Search public-domain audiobooks"
-                  className="h-11 w-full rounded-xl bg-[#13161D] pr-10 pl-10 text-sm text-[#F4F1EA] ring-1 ring-white/[0.08] placeholder:text-[#6D7482] focus:ring-[#E5A93C] focus:outline-none"
+                  className="h-11 w-full rounded-xl bg-[#13161D] pr-12 pl-10 text-sm text-[#F4F1EA] ring-1 ring-white/[0.08] placeholder:text-[#8C93A1] focus:ring-[#E5A93C] focus:outline-none"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label="Clear search"
-                    className="absolute top-1/2 right-1.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#8C93A1] hover:text-white"
+                    className="absolute top-1/2 right-0.5 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[#9BA1AE] hover:text-white focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -441,7 +455,7 @@ function StreamingAppShell() {
 
               <div
                 className="no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0"
-                role="tablist"
+                role="group"
                 aria-label="Audiobook category filters"
               >
                 {CATEGORY_FILTERS.map((category) => {
@@ -450,10 +464,9 @@ function StreamingAppShell() {
                     <button
                       key={category}
                       type="button"
-                      role="tab"
-                      aria-selected={active}
+                      aria-pressed={active}
                       onClick={() => setSelectedCategory(category)}
-                      className={`min-h-[40px] rounded-full px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                      className={`min-h-[44px] rounded-full px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
                         active
                           ? 'bg-[#E5A93C] font-semibold text-[#0B0D11]'
                           : 'bg-[#13161D] text-[#A7ADB9] ring-1 ring-white/[0.08] hover:bg-[#1B1F29] hover:text-[#F4F1EA]'
@@ -474,18 +487,22 @@ function StreamingAppShell() {
                       ? `Results for "${searchQuery.trim()}"`
                       : selectedCategory}
                   </h2>
-                  {isSearching ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs text-[#9BA1AE]">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" aria-hidden="true" />
-                      <span>Scanning LibriVox library</span>
-                    </span>
-                  ) : (
-                    addedNotice && (
-                      <span className="text-xs font-medium text-[#E5A93C]">
+                  <div role="status" aria-live="polite" className="text-xs">
+                    {isSearching ? (
+                      <span className="inline-flex items-center gap-1.5 text-[#9BA1AE]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E5A93C]" aria-hidden="true" />
+                        <span>Scanning LibriVox library</span>
+                      </span>
+                    ) : addedNotice ? (
+                      <span className="font-medium text-[#E5A93C]">
                         {addedNotice}
                       </span>
-                    )
-                  )}
+                    ) : (
+                      <span className="sr-only">
+                        {filteredBooks.length} {filteredBooks.length === 1 ? 'result' : 'results'} shown
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {filteredBooks.length === 0 && !isSearching ? (
@@ -493,7 +510,7 @@ function StreamingAppShell() {
                     <p className="text-sm font-medium text-[#F4F1EA]">
                       No matching audiobooks found
                     </p>
-                    <p className="mt-1 text-xs text-[#8C93A1]">
+                    <p className="mt-1 text-xs text-[#9BA1AE]">
                       Try another title, author name, or reset your category filter.
                     </p>
                     <button
@@ -502,7 +519,7 @@ function StreamingAppShell() {
                         setSearchQuery('');
                         setSelectedCategory('All');
                       }}
-                      className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.07] px-4 text-xs font-medium text-[#F4F1EA] hover:bg-white/[0.12]"
+                      className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.07] px-4 text-xs font-medium text-[#F4F1EA] hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                     >
                       Reset Filters
                     </button>
@@ -612,14 +629,14 @@ function StreamingAppShell() {
                   Explore {catalogBooks.length} public-domain LibriVox audiobooks or search to scan and add more.
                 </p>
               </div>
-              <span className="font-mono-tabular text-xs text-[#8C93A1]">
+              <span className="font-mono-tabular text-xs text-[#9BA1AE]">
                 {filteredBooks.length} {filteredBooks.length === 1 ? 'title' : 'titles'}
               </span>
             </div>
 
             <div className="relative max-w-xl">
               <Search
-                className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#7A818F]"
+                className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#9BA1AE]"
                 aria-hidden="true"
               />
               <input
@@ -628,14 +645,14 @@ function StreamingAppShell() {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by book title or author (e.g. Moby Dick, Tolstoy)..."
                 aria-label="Browse public-domain audiobooks"
-                className="h-11 w-full rounded-xl bg-[#13161D] pr-10 pl-10 text-sm text-[#F4F1EA] ring-1 ring-white/[0.08] placeholder:text-[#6D7482] focus:ring-[#E5A93C] focus:outline-none"
+                className="h-11 w-full rounded-xl bg-[#13161D] pr-12 pl-10 text-sm text-[#F4F1EA] ring-1 ring-white/[0.08] placeholder:text-[#8C93A1] focus:ring-[#E5A93C] focus:outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Clear search"
-                  className="absolute top-1/2 right-1.5 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#8C93A1] hover:text-white"
+                  className="absolute top-1/2 right-0.5 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[#9BA1AE] hover:text-white focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -644,7 +661,7 @@ function StreamingAppShell() {
 
             <div
               className="no-scrollbar -mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0"
-              role="tablist"
+              role="group"
               aria-label="Browse category filters"
             >
               {CATEGORY_FILTERS.map((category) => {
@@ -653,10 +670,9 @@ function StreamingAppShell() {
                   <button
                     key={category}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
+                    aria-pressed={active}
                     onClick={() => setSelectedCategory(category)}
-                    className={`min-h-[40px] rounded-full px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
+                    className={`min-h-[44px] rounded-full px-4 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
                       active
                         ? 'bg-[#E5A93C] font-semibold text-[#0B0D11]'
                         : 'bg-[#13161D] text-[#A7ADB9] ring-1 ring-white/[0.08] hover:bg-[#1B1F29] hover:text-[#F4F1EA]'
@@ -668,16 +684,18 @@ function StreamingAppShell() {
               })}
             </div>
 
-            {isSearching ? (
-              <div className="flex items-center gap-2 text-xs text-[#9BA1AE]">
-                <Loader2 className="h-4 w-4 animate-spin text-[#E5A93C]" aria-hidden="true" />
-                <span>Scanning LibriVox library for matching recordings...</span>
-              </div>
-            ) : (
-              addedNotice && (
-                <p className="text-xs font-medium text-[#E5A93C]">{addedNotice}</p>
-              )
-            )}
+            <div role="status" aria-live="polite">
+              {isSearching ? (
+                <div className="flex items-center gap-2 text-xs text-[#9BA1AE]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#E5A93C]" aria-hidden="true" />
+                  <span>Scanning LibriVox library for matching recordings...</span>
+                </div>
+              ) : (
+                addedNotice && (
+                  <p className="text-xs font-medium text-[#E5A93C]">{addedNotice}</p>
+                )
+              )}
+            </div>
 
             {filteredBooks.length === 0 && !isSearching ? (
               <div className="rounded-2xl bg-[#13161D] px-6 py-12 text-center ring-1 ring-white/[0.08]">
@@ -690,7 +708,7 @@ function StreamingAppShell() {
                     setSearchQuery('');
                     setSelectedCategory('All');
                   }}
-                  className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.07] px-4 text-xs font-medium text-[#F4F1EA]"
+                  className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.07] px-4 text-xs font-medium text-[#F4F1EA] hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                 >
                   Show All Books
                 </button>
@@ -745,7 +763,7 @@ function StreamingAppShell() {
                         'Sign in to save books and sync timestamps.'
                       )
                     }
-                    className="inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-6 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854]"
+                    className="inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-6 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
                   >
                     Sign In
                   </button>
@@ -757,7 +775,7 @@ function StreamingAppShell() {
                         'Create an account to unlock your library and reader profile.'
                       )
                     }
-                    className="inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.08] px-5 text-sm font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.14]"
+                    className="inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.08] px-5 text-sm font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.14] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                   >
                     Create Account
                   </button>
@@ -785,13 +803,13 @@ function StreamingAppShell() {
                       <p className="text-sm font-medium text-[#F4F1EA]">
                         No saved books yet
                       </p>
-                      <p className="mt-1 text-xs text-[#8C93A1]">
+                      <p className="mt-1 text-xs text-[#9BA1AE]">
                         Open any audiobook and tap Save to Library to keep it here.
                       </p>
                       <button
                         type="button"
                         onClick={() => setActiveTab('discover')}
-                        className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.08] px-4 text-xs font-medium text-[#F4F1EA] hover:bg-white/[0.12]"
+                        className="mt-4 inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.08] px-4 text-xs font-medium text-[#F4F1EA] hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                       >
                         Explore Discover
                       </button>
@@ -869,7 +887,7 @@ function StreamingAppShell() {
                             </span>
                           </p>
                         ) : (
-                          <p className="mt-0.5 text-xs text-[#7A818F]">
+                          <p className="mt-0.5 text-xs text-[#9BA1AE]">
                             No email added
                           </p>
                         )}
@@ -880,7 +898,8 @@ function StreamingAppShell() {
                       <button
                         type="button"
                         onClick={() => openProfileModal()}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/[0.08] px-3.5 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.14]"
+                        aria-label="Edit profile"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-white/[0.08] px-3.5 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.14] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                       >
                         <Edit3 className="h-3.5 w-3.5 text-[#E5A93C]" aria-hidden="true" />
                         <span>Edit</span>
@@ -889,7 +908,7 @@ function StreamingAppShell() {
                         type="button"
                         onClick={signOut}
                         aria-label="Sign out of your account"
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-white/[0.05] px-3.5 text-xs font-medium text-[#9BA1AE] ring-1 ring-white/[0.08] transition-colors hover:bg-white/[0.1] hover:text-white"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-white/[0.05] px-3.5 text-xs font-medium text-[#9BA1AE] ring-1 ring-white/[0.08] transition-colors hover:bg-white/[0.1] hover:text-white focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                       >
                         <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Sign Out</span>
@@ -902,7 +921,7 @@ function StreamingAppShell() {
                       {user.bio}
                     </p>
                   ) : (
-                    <p className="mt-4 text-xs text-[#7A818F]">
+                    <p className="mt-4 text-xs text-[#9BA1AE]">
                       No bio written yet. Tap Edit to add a short introduction.
                     </p>
                   )}
@@ -914,7 +933,7 @@ function StreamingAppShell() {
                         <p className="text-xs font-medium text-[#F4F1EA]">
                           Email Visibility
                         </p>
-                        <p className="text-[11px] text-[#8C93A1]">
+                        <p className="text-[11px] text-[#9BA1AE]">
                           {user.emailVisible
                             ? 'Other readers can see your email on your public card.'
                             : 'Your email is hidden from other readers.'}
@@ -924,17 +943,22 @@ function StreamingAppShell() {
                         type="button"
                         role="switch"
                         aria-checked={user.emailVisible}
+                        aria-label="Toggle email visibility"
                         disabled={togglingVisibility}
                         onClick={handleQuickToggleEmailVisibility}
-                        className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-                          user.emailVisible ? 'bg-[#E5A93C]' : 'bg-white/15'
-                        }`}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl px-1 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                       >
                         <span
-                          className={`inline-block h-5 w-5 transform rounded-full bg-[#0B0D11] transition-transform ${
-                            user.emailVisible ? 'translate-x-6' : 'translate-x-1'
+                          className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors ${
+                            user.emailVisible ? 'bg-[#E5A93C]' : 'bg-white/20'
                           }`}
-                        />
+                        >
+                          <span
+                            className={`inline-block h-5 w-5 transform rounded-full bg-[#0B0D11] transition-transform ${
+                              user.emailVisible ? 'translate-x-6' : 'translate-x-1'
+                            }`}
+                          />
+                        </span>
                       </button>
                     </div>
                   )}
@@ -942,13 +966,13 @@ function StreamingAppShell() {
                   {/* Stats & Mature Access */}
                   <div className="mt-5 grid grid-cols-2 gap-4 border-t border-white/[0.08] pt-5">
                     <div>
-                      <p className="text-xs text-[#8C93A1]">Saved Books</p>
+                      <p className="text-xs text-[#9BA1AE]">Saved Books</p>
                       <p className="font-mono-tabular mt-1 text-2xl font-semibold text-[#F4F1EA]">
                         {savedBooks.length}
                       </p>
                     </div>
                     <div>
-                      <p className="text-xs text-[#8C93A1]">Books In Progress</p>
+                      <p className="text-xs text-[#9BA1AE]">Books In Progress</p>
                       <p className="font-mono-tabular mt-1 text-2xl font-semibold text-[#F4F1EA]">
                         {continueListening.length}
                       </p>
@@ -970,7 +994,7 @@ function StreamingAppShell() {
                         {matureUnlocked ? 'Unlocked for Session' : 'Password Protected'}
                       </span>
                     </p>
-                    <p className="mt-1 text-xs text-[#8C93A1]">
+                    <p className="mt-1 text-xs text-[#9BA1AE]">
                       A password is optional for your profile and only requested when opening
                       titles of a more mature nature.
                     </p>
@@ -980,7 +1004,7 @@ function StreamingAppShell() {
                     <button
                       type="button"
                       onClick={lockMatureContent}
-                      className="min-h-[40px] rounded-xl bg-white/[0.07] px-4 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 hover:bg-white/[0.12]"
+                      className="min-h-[44px] rounded-xl bg-white/[0.07] px-4 text-xs font-medium text-[#F4F1EA] ring-1 ring-white/10 hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                     >
                       Lock Mature Titles
                     </button>
@@ -988,7 +1012,7 @@ function StreamingAppShell() {
                     <button
                       type="button"
                       onClick={() => requestMatureAccess(sampleMatureBook, () => {})}
-                      className="min-h-[40px] rounded-xl bg-[#E5A93C] px-4 text-xs font-semibold text-[#0B0D11] hover:bg-[#EEB854]"
+                      className="min-h-[44px] rounded-xl bg-[#E5A93C] px-4 text-xs font-semibold text-[#0B0D11] hover:bg-[#EEB854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
                     >
                       Unlock Mature Titles
                     </button>
@@ -1009,14 +1033,14 @@ function StreamingAppShell() {
                   <button
                     type="button"
                     onClick={() => openAuthModal('signin')}
-                    className="inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-5 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854]"
+                    className="inline-flex min-h-[44px] items-center rounded-xl bg-[#E5A93C] px-5 text-sm font-semibold text-[#0B0D11] transition-colors hover:bg-[#EEB854] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5A93C]"
                   >
                     Sign In
                   </button>
                   <button
                     type="button"
                     onClick={() => openAuthModal('signup')}
-                    className="inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.08] px-5 text-sm font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.14]"
+                    className="inline-flex min-h-[44px] items-center rounded-xl bg-white/[0.08] px-5 text-sm font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.14] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                   >
                     Create Account
                   </button>
@@ -1031,7 +1055,7 @@ function StreamingAppShell() {
                   <h3 className="text-sm font-semibold text-[#F4F1EA]">
                     Public Reader Cards
                   </h3>
-                  <p className="mt-0.5 text-xs text-[#8C93A1]">
+                  <p className="mt-0.5 text-xs text-[#9BA1AE]">
                     Preview of how profiles appear to others—emails marked invisible are
                     excluded automatically.
                   </p>
@@ -1048,7 +1072,7 @@ function StreamingAppShell() {
                             className="h-full w-full object-cover"
                           />
                         ) : (
-                          <div className="flex h-full w-full items-center justify-center text-[#6D7482]">
+                          <div className="flex h-full w-full items-center justify-center text-[#8C93A1]">
                             <User className="h-4 w-4" aria-hidden="true" />
                           </div>
                         )}
@@ -1061,7 +1085,7 @@ function StreamingAppShell() {
                           {pub.email ? (
                             <span className="text-[#E5A93C]">{pub.email}</span>
                           ) : (
-                            <span className="text-[#6D7482]">Email hidden</span>
+                            <span className="text-[#9BA1AE]">Email hidden</span>
                           )}
                         </div>
                         {pub.bio && (
@@ -1112,9 +1136,10 @@ function StreamingAppShell() {
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(item.id)}
                 className={`flex min-h-[44px] flex-col items-center justify-center gap-1 transition-colors focus-visible:outline-2 focus-visible:outline-[#E5A93C] ${
-                  active ? 'text-[#E5A93C]' : 'text-[#8C93A1]'
+                  active ? 'text-[#E5A93C]' : 'text-[#9BA1AE]'
                 }`}
               >
                 <Icon className="h-5 w-5" aria-hidden="true" />
@@ -1143,10 +1168,12 @@ function StreamingAppShell() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AudioPlayerProvider>
-        <StreamingAppShell />
-      </AudioPlayerProvider>
-    </AuthProvider>
+    <MotionConfig reducedMotion="user">
+      <AuthProvider>
+        <AudioPlayerProvider>
+          <StreamingAppShell />
+        </AudioPlayerProvider>
+      </AuthProvider>
+    </MotionConfig>
   );
 }

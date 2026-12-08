@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Info,
+  Pause,
   Play,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -35,13 +36,15 @@ export function HeroBanner({
   autoRotateMs = 7000,
 }: HeroBannerProps) {
   const [activeIndex, setActiveIndex] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
+  const [isHoverPaused, setIsHoverPaused] = useState(false);
+  const [userPausedRotation, setUserPausedRotation] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const safeIndex = slides.length > 0 ? activeIndex % slides.length : 0;
   const currentSlide = slides[safeIndex];
 
   useEffect(() => {
-    if (slides.length <= 1 || isPaused) return;
+    if (slides.length <= 1 || isHoverPaused || userPausedRotation) return;
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -54,7 +57,7 @@ export function HeroBanner({
     return () => {
       window.clearInterval(timer);
     };
-  }, [slides.length, isPaused, autoRotateMs]);
+  }, [slides.length, isHoverPaused, userPausedRotation, autoRotateMs]);
 
   if (!currentSlide) return null;
 
@@ -63,23 +66,38 @@ export function HeroBanner({
   const isSaved = isBookSaved(book.id);
   const isResuming = Boolean(progress && progress.totalElapsedSeconds > 5);
 
-  const goPrev = () => {
-    setActiveIndex((prev) => (prev - 1 + slides.length) % slides.length);
+  const selectSlide = (nextIdx: number) => {
+    const normalized = (nextIdx + slides.length) % slides.length;
+    setActiveIndex(normalized);
+    const nextSlide = slides[normalized];
+    if (nextSlide) {
+      setLiveAnnouncement(
+        `Slide ${normalized + 1} of ${slides.length}: #${nextSlide.rank} ${nextSlide.book.title} by ${nextSlide.book.author}`
+      );
+    }
   };
 
-  const goNext = () => {
-    setActiveIndex((prev) => (prev + 1) % slides.length);
-  };
+  const goPrev = () => selectSlide(safeIndex - 1);
+  const goNext = () => selectSlide(safeIndex + 1);
 
   return (
     <section
+      aria-roledescription="carousel"
       aria-label="Featured Top 10 audiobooks"
-      onMouseEnter={() => setIsPaused(true)}
-      onMouseLeave={() => setIsPaused(false)}
-      onFocusCapture={() => setIsPaused(true)}
-      onBlurCapture={() => setIsPaused(false)}
+      onMouseEnter={() => setIsHoverPaused(true)}
+      onMouseLeave={() => setIsHoverPaused(false)}
+      onFocusCapture={() => setIsHoverPaused(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsHoverPaused(false);
+        }
+      }}
       className="relative overflow-hidden rounded-2xl bg-[#13161D] ring-1 ring-white/[0.08]"
     >
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
+
       {/* Atmospheric blurred cover backdrop */}
       {book.coverUrl && (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -142,7 +160,8 @@ export function HeroBanner({
             <button
               type="button"
               onClick={() => onToggleSave(book)}
-              aria-label={isSaved ? 'Remove from library' : 'Save to library'}
+              aria-pressed={isSaved}
+              aria-label={isSaved ? `Remove ${book.title} from library` : `Save ${book.title} to library`}
               className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-white/[0.05] px-3 text-sm font-medium text-[#F4F1EA] ring-1 ring-white/10 transition-colors hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
             >
               {isSaved ? (
@@ -157,8 +176,8 @@ export function HeroBanner({
             <div className="mt-5 flex w-full items-center border-t border-white/[0.06] pt-4">
               <div
                 className="flex w-full max-w-xs items-center gap-1.5"
-                role="tablist"
-                aria-label="Top 10 featured books"
+                role="group"
+                aria-label="Choose featured Top 10 book"
               >
                 {slides.map((slide, index) => {
                   const isActive = index === safeIndex;
@@ -166,17 +185,16 @@ export function HeroBanner({
                     <button
                       key={slide.book.id}
                       type="button"
-                      role="tab"
-                      aria-selected={isActive}
+                      aria-current={isActive ? 'true' : undefined}
                       aria-label={`Show #${slide.rank}: ${slide.book.title}`}
-                      onClick={() => setActiveIndex(index)}
-                      className="flex min-h-[36px] flex-1 items-center py-2 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+                      onClick={() => selectSlide(index)}
+                      className="flex min-h-[44px] flex-1 items-center py-2 focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
                     >
                       <span
                         className={`block h-1 w-full rounded-sm transition-colors duration-200 ${
                           isActive
                             ? 'bg-[#E5A93C]'
-                            : 'bg-white/[0.14] hover:bg-white/[0.3]'
+                            : 'bg-white/[0.18] hover:bg-white/[0.35]'
                         }`}
                       />
                     </button>
@@ -193,7 +211,7 @@ export function HeroBanner({
             type="button"
             onClick={() => onOpenDetails(book)}
             className="group block w-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#E5A93C]"
-            aria-label={`View ${book.title}`}
+            aria-label={`View details for ${book.title} by ${book.author}`}
           >
             <BookCover
               key={book.id}
@@ -212,9 +230,26 @@ export function HeroBanner({
 
           {slides.length > 1 && (
             <div className="mt-3 flex w-full items-center justify-end gap-1.5">
-              <span className="font-mono-tabular mr-1 text-xs text-[#8C93A1]">
+              <span className="font-mono-tabular mr-1 text-xs text-[#9BA1AE]">
                 {safeIndex + 1} / {slides.length}
               </span>
+              <button
+                type="button"
+                onClick={() => setUserPausedRotation((p) => !p)}
+                aria-pressed={userPausedRotation}
+                aria-label={
+                  userPausedRotation
+                    ? 'Resume automatic hero rotation'
+                    : 'Pause automatic hero rotation'
+                }
+                className="flex h-11 w-11 items-center justify-center rounded-lg bg-white/[0.05] text-[#C2C7D0] ring-1 ring-white/[0.08] transition-colors hover:bg-white/[0.12] hover:text-white focus-visible:outline-2 focus-visible:outline-[#E5A93C]"
+              >
+                {userPausedRotation ? (
+                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                ) : (
+                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={goPrev}
